@@ -1536,6 +1536,35 @@
         }
       },
       "inhouse_delta": 61
+    },
+    {
+      "name": "잘록육덕미시헌터",
+      "tag": "밀프헌터",
+      "puuid": "wH-d25By1FJTxbcbdP-uXGDRoh46AyF5LHZ51Ufm02yHHI_8ebn41S0D4kYvGdnNOQl6EeP3mctfjQ",
+      "solo_tier": "DIAMOND",
+      "solo_rank": "IV",
+      "solo_lp": 35,
+      "solo_mmr": 2435,
+      "mmr": 2435,
+      "source_type": "SOLO",
+      "inhouse_stats": {
+        "win": 0,
+        "loss": 0,
+        "positions": {
+          "TOP": 0,
+          "JNG": 0,
+          "MID": 0,
+          "ADC": 0,
+          "SUP": 0
+        },
+        "position_wins": {
+          "TOP": 0,
+          "JNG": 0,
+          "MID": 0,
+          "ADC": 0,
+          "SUP": 0
+        }
+      }
     }
   ]
 }
