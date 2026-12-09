@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 EXPORT_FORMAT = "lol-civil-war/lcu-custom-game"
-EXPORT_VERSION = 1
+EXPORT_VERSION = 2  # v2: 선수별 원본 통계(stats)·팀 원본 기록(teams) 포함
 KST = timezone(timedelta(hours=9))
 
 DEFAULT_LOCKFILES = [
@@ -166,14 +166,19 @@ def build_export(game: dict) -> dict:
             "damage":     stats.get("totalDamageDealtToChampions", 0),
             "cs":         stats.get("totalMinionsKilled", 0) + stats.get("neutralMinionsKilled", 0),
             "win":        bool(stats.get("win", False)),
+            # 원본 통계 전체 (CS·골드·시야·멀티킬 등). 앱이 필요한 항목을 골라 사용
+            "stats":      stats,
         })
 
     winner = None
     bans: dict[str, list[int]] = {"blue": [], "red": []}
+    teams: dict[str, dict] = {}
     for t in game.get("teams", []):
         side = team_side.get(t.get("teamId"))
         if side is None:
             continue
+        # 팀 원본 기록 (포탑·드래곤·바론·공허 유충, 첫 킬/포탑 등)
+        teams[side] = {k: v for k, v in t.items() if k != "bans"}
         if t.get("win") == "Win":
             winner = side
         bans[side] = [
@@ -195,6 +200,7 @@ def build_export(game: dict) -> dict:
         "gameType":     game.get("gameType", ""),
         "winner":       winner,
         "bans":         bans,
+        "teams":        teams,
         "players":      players,
     }
 

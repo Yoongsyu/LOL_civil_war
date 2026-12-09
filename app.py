@@ -670,6 +670,61 @@ SMITE_SPELL_ID = 11
 TOOLS_DIR = Path(__file__).resolve().parent / "tools"
 
 
+def extract_lcu_ext_stats(raw: dict | None) -> dict:
+    """롤 클라이언트 원본 선수 통계 → 경기 기록에 저장할 세부 지표 (CS·골드·시야·멀티킬 등)"""
+    if not raw:
+        return {}
+
+    def g(k: str) -> int:
+        try:
+            return int(raw.get(k) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    return {
+        "cs":            g("totalMinionsKilled") + g("neutralMinionsKilled"),
+        "gold":          g("goldEarned"),
+        "level":         g("champLevel"),
+        "damage_taken":  g("totalDamageTaken"),
+        "vision_score":  g("visionScore"),
+        "wards_placed":  g("wardsPlaced"),
+        "wards_killed":  g("wardsKilled"),
+        "control_wards": g("visionWardsBoughtInGame"),
+        "double_kills":  g("doubleKills"),
+        "triple_kills":  g("tripleKills"),
+        "quadra_kills":  g("quadraKills"),
+        "penta_kills":   g("pentaKills"),
+        "first_blood":   bool(raw.get("firstBloodKill")),
+    }
+
+
+def extract_lcu_objectives(team_raw: dict | None) -> dict:
+    """롤 클라이언트 원본 팀 기록 → 팀 오브젝트 기록"""
+    if not team_raw:
+        return {}
+
+    def g(k: str) -> int:
+        try:
+            return int(team_raw.get(k) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    return {
+        "towers":          g("towerKills"),
+        "inhibitors":      g("inhibitorKills"),
+        "dragons":         g("dragonKills"),
+        "barons":          g("baronKills"),
+        "heralds":         g("riftHeraldKills"),
+        "voidgrubs":       g("hordeKills"),
+        "first_blood":     bool(team_raw.get("firstBlood")),
+        "first_tower":     bool(team_raw.get("firstTower")),
+        # 롤 클라이언트 원본 키 이름이 firstDargon(오타)으로 되어 있음
+        "first_dragon":    bool(team_raw.get("firstDragon", team_raw.get("firstDargon"))),
+        "first_baron":     bool(team_raw.get("firstBaron")),
+        "first_inhibitor": bool(team_raw.get("firstInhibitor")),
+    }
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def _lookup_riot_account(game_name: str, tag_line: str) -> dict:
     """Riot ID → 계정 정보 (닉네임이 바뀐 플레이어를 PUUID로 찾기 위해 사용)"""
@@ -739,7 +794,8 @@ def build_lcu_import_plan(data: dict, players: list, matches: list,
            "position", "champion", "kills", "deaths", "assists", "damage"}
     """
     plan: dict = {"errors": [], "warnings": [], "blue": [], "red": [],
-                  "bans": {"blue": [], "red": []}, "manual_candidates": []}
+                  "bans": {"blue": [], "red": []}, "manual_candidates": [],
+                  "objectives": {}, "has_ext": False}
     overrides = overrides or {}
     if not isinstance(data, dict) or data.get("format") != LCU_EXPORT_FORMAT:
         plan["errors"].append("롤 클라이언트 내보내기 파일(custom_game_*.json)이 아닙니다.")
@@ -747,7 +803,8 @@ def build_lcu_import_plan(data: dict, players: list, matches: list,
 
     plan["game_id"] = data.get("gameId")
     plan["date"] = data.get("date")
-    plan["duration_min"] = int(data.get("gameDuration", 0)) // 60
+    plan["duration_sec"] = int(data.get("gameDuration", 0))
+    plan["duration_min"] = plan["duration_sec"] // 60
     plan["winner"] = data.get("winner")
     if plan["winner"] not in ("blue", "red"):
         plan["errors"].append("승리팀 정보를 읽을 수 없습니다.")
@@ -795,10 +852,19 @@ def build_lcu_import_plan(data: dict, players: list, matches: list,
                 "position": pos, "champion": champ,
                 "kills": int(lp.get("kills", 0)), "deaths": int(lp.get("deaths", 0)),
                 "assists": int(lp.get("assists", 0)), "damage": int(lp.get("damage", 0)),
+                "ext": extract_lcu_ext_stats(lp.get("stats")),
             })
         slots.sort(key=lambda s: POSITIONS.index(s["position"]))
         plan[side] = slots
         plan["bans"][side] = [champ_by_id[c] for c in data.get("bans", {}).get(side, []) if c in champ_by_id]
+        plan["objectives"][side] = extract_lcu_objectives(data.get("teams", {}).get(side))
+
+    plan["has_ext"] = any(sl["ext"] for sl in plan["blue"] + plan["red"])
+    if (plan["blue"] or plan["red"]) and not plan["has_ext"]:
+        plan["warnings"].append(
+            "이전 버전 스크립트로 만든 파일이라 CS·골드·시야·오브젝트 기록이 없습니다. "
+            "위에서 lcu_export.py를 다시 받아 사용하면 함께 저장됩니다."
+        )
 
     all_slots = plan["blue"] + plan["red"]
     unregistered = [s["riot_id"] for s in all_slots if s["player"] is None]
@@ -839,6 +905,7 @@ def build_lcu_import_plan(data: dict, players: list, matches: list,
 _ADMIN_FORM_EXTRA_KEYS = (
     [f"{t}_{s}_{i}" for t in ("bk", "rk") for s in ("k", "d", "a", "dmg") for i in range(5)]
     + [f"{t}_ban_{i}" for t in ("b", "r") for i in range(5)]
+    + [f"lcu_ext_{t}_{i}" for t in ("b", "r") for i in range(5)]
     + ["admin_winner"]
 )
 
@@ -858,6 +925,7 @@ def _apply_lcu_plan(plan: dict, champ_options: list) -> None:
             ss[f"{kpfx}_d_{i}"] = min(slot["deaths"], 99)
             ss[f"{kpfx}_a_{i}"] = min(slot["assists"], 99)
             ss[f"{kpfx}_dmg_{i}"] = min(slot["damage"], 200000)
+            ss[f"lcu_ext_{pfx}_{i}"] = slot.get("ext", {})  # CS·골드·시야 등 (등록 시 함께 저장)
         bans = [b for b in plan["bans"][side] if b in valid]
         for i in range(5):
             ss[f"{pfx}_ban_{i}"] = bans[i] if i < len(bans) else ""
@@ -865,6 +933,7 @@ def _apply_lcu_plan(plan: dict, champ_options: list) -> None:
     ss["_pick_gen"] = ng
     ss["lcu_import_meta"] = {
         "game_id": plan["game_id"], "date": plan["date"], "duration_min": plan["duration_min"],
+        "duration_sec": plan.get("duration_sec", 0), "objectives": plan.get("objectives", {}),
     }
     ss["lcu_uploader_gen"] = ss.get("lcu_uploader_gen", 0) + 1  # 업로드 파일/미리보기 비우기
 
@@ -876,6 +945,27 @@ def _reset_admin_form() -> None:
     for k in _ADMIN_FORM_EXTRA_KEYS:
         ss.pop(k, None)
     ss.pop("lcu_import_meta", None)
+
+
+def objectives_html(obj: dict) -> str:
+    """팀 오브젝트 기록 → 작은 칩 HTML (포탑·드래곤·공허 유충·전령·바론·억제기 + 첫 기록)"""
+    if not obj:
+        return ""
+    chip = ("display:inline-block;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:4px;"
+            "padding:0 6px;margin-right:4px;font-size:0.72rem;color:#334155;white-space:nowrap;")
+    items = [("🗼", "포탑", "towers"), ("🐉", "드래곤", "dragons"), ("🐛", "유충", "voidgrubs"),
+             ("🦀", "전령", "heralds"), ("👑", "바론", "barons"), ("🏛️", "억제기", "inhibitors")]
+    html = "".join(
+        f"<span style='{chip}' title='{label}'>{icon} {label} <b>{obj.get(key, 0)}</b></span>"
+        for icon, label, key in items
+    )
+    firsts = [label for label, key in (("첫 킬", "first_blood"), ("첫 포탑", "first_tower"),
+                                       ("첫 드래곤", "first_dragon"), ("첫 바론", "first_baron"))
+              if obj.get(key)]
+    if firsts:
+        html += (f"<span style='font-size:0.7rem;color:#7C3AED;font-weight:600;white-space:nowrap;'>"
+                 f"★ {' · '.join(firsts)}</span>")
+    return html
 
 
 def _lcu_preview_html(plan: dict) -> str:
@@ -899,23 +989,35 @@ def _lcu_preview_html(plan: dict) -> str:
                             f"(수동 연결 · 게임 아이디 {s['riot_id']})</span>")
                 elif label.casefold() != s["riot_id"].casefold():
                     who += f" <span style='color:#94A3B8;font-size:0.72rem;'>(현재 {s['riot_id']})</span>"
+            ext = s.get("ext") or {}
+            ext_cells = (
+                f"<td style='{td}text-align:right;'>{ext.get('cs', 0)}</td>"
+                f"<td style='{td}text-align:right;'>{ext.get('gold', 0):,}</td>"
+                f"<td style='{td}text-align:right;'>{ext.get('vision_score', 0)}</td>"
+            ) if plan.get("has_ext") else ""
             rows += (
                 f"<tr><td style='{td}'>{POSITION_KR[s['position']]}</td>"
                 f"<td style='{td}'>{who}</td>"
                 f"<td style='{td}'>{s['champion'] or '-'}</td>"
                 f"<td style='{td}text-align:center;'>{s['kills']}/{s['deaths']}/{s['assists']}</td>"
-                f"<td style='{td}text-align:right;'>{s['damage']:,}</td></tr>"
+                f"<td style='{td}text-align:right;'>{s['damage']:,}</td>{ext_cells}</tr>"
             )
         bans = ", ".join(plan["bans"].get(side, [])) or "-"
+        ext_heads = (
+            f"<th style='{th}text-align:right;'>CS</th><th style='{th}text-align:right;'>골드</th>"
+            f"<th style='{th}text-align:right;'>시야</th>"
+        ) if plan.get("has_ext") else ""
+        obj_html = objectives_html(plan.get("objectives", {}).get(side, {}))
         html += (
             f"<div style='font-weight:700;color:{color};margin:0.6rem 0 0.25rem;'>{title}{win}</div>"
             f"<div style='overflow-x:auto;border:1px solid #E2E8F0;border-radius:6px;'>"
             f"<table style='border-collapse:collapse;width:100%;min-width:480px;'>"
             f"<thead><tr><th style='{th}'>포지션(추정)</th><th style='{th}'>플레이어</th>"
             f"<th style='{th}'>챔피언</th><th style='{th}text-align:center;'>K/D/A</th>"
-            f"<th style='{th}text-align:right;'>딜량</th></tr></thead>"
+            f"<th style='{th}text-align:right;'>딜량</th>{ext_heads}</tr></thead>"
             f"<tbody>{rows}</tbody></table></div>"
-            f"<div style='font-size:0.75rem;color:#64748B;margin-top:0.2rem;'>밴: {bans}</div>"
+            f"<div style='font-size:0.75rem;color:#64748B;margin-top:0.25rem;'>"
+            f"{obj_html + '&nbsp; ' if obj_html else ''}밴: {bans}</div>"
         )
     return html
 
@@ -1114,7 +1216,7 @@ def show_player_detail(player: dict, key_suffix: str = ""):
     puuid = player["puuid"]
     view = st.radio(
         "통계 보기",
-        ["포지션별 승률", "챔피언별 승률"],
+        ["포지션별 승률", "챔피언별 승률", "세부 지표"],
         horizontal=True,
         key=f"detail_view_{puuid}{key_suffix}",
         label_visibility="collapsed",
@@ -1143,7 +1245,7 @@ def show_player_detail(player: dict, key_suffix: str = ""):
             height=210,
         )
 
-    else:  # 챔피언별 승률
+    elif view == "챔피언별 승률":
         matches = get_matches_cached()
         url_map = get_champion_url_map()
 
@@ -1213,6 +1315,80 @@ def show_player_detail(player: dict, key_suffix: str = ""):
             f"</div>",
             unsafe_allow_html=True,
         )
+
+    else:  # 세부 지표
+        render_player_ext_stats(player)
+
+
+def render_player_ext_stats(player: dict) -> None:
+    """롤 클라이언트 파일로 등록한 경기의 세부 지표(CS·골드·시야·멀티킬·팀 오브젝트) 평균"""
+    puuid = player["puuid"]
+    rows = []  # (선수 stats, 경기 분, 소속 팀 오브젝트)
+    for m in get_matches_cached():
+        for side in ("blue", "red"):
+            for pi in m.get(f"{side}_team", []):
+                if pi.get("puuid") == puuid and "cs" in pi.get("stats", {}):
+                    rows.append((pi["stats"], m.get("duration", 0) / 60,
+                                 m.get("objectives", {}).get(side, {})))
+    if not rows:
+        st.caption(
+            "세부 지표가 없습니다. 관리자 페이지에서 '롤 클라이언트 경기 파일'로 등록한 경기부터 "
+            "CS·골드·시야 등이 집계됩니다."
+        )
+        return
+
+    n = len(rows)
+
+    def avg(key: str) -> float:
+        return sum(r[0].get(key, 0) for r in rows) / n
+
+    def per_min(key: str) -> float | None:
+        timed = [r for r in rows if r[1] > 0]
+        total_min = sum(r[1] for r in timed)
+        return sum(r[0].get(key, 0) for r in timed) / total_min if total_min else None
+
+    def total(key: str) -> int:
+        return sum(int(r[0].get(key, 0)) for r in rows)
+
+    def pm_text(key: str, fmt: str) -> str:
+        v = per_min(key)
+        return f"분당 {v:{fmt}}" if v is not None else ""
+
+    obj_rows = [r[2] for r in rows if r[2]]
+
+    def obj_avg(key: str) -> str:
+        return f"{sum(o.get(key, 0) for o in obj_rows) / len(obj_rows):.1f}" if obj_rows else "-"
+
+    fb = sum(1 for r in rows if r[0].get("first_blood"))
+    cards = [
+        ("CS", f"{avg('cs'):.0f}", pm_text("cs", ".1f")),
+        ("골드", f"{avg('gold'):,.0f}", pm_text("gold", ",.0f")),
+        ("챔피언 딜량", f"{avg('damage'):,.0f}", pm_text("damage", ",.0f")),
+        ("받은 피해", f"{avg('damage_taken'):,.0f}", pm_text("damage_taken", ",.0f")),
+        ("시야 점수", f"{avg('vision_score'):.1f}", pm_text("vision_score", ".2f")),
+        ("와드 설치 / 제거", f"{avg('wards_placed'):.1f} / {avg('wards_killed'):.1f}",
+         f"제어 와드 {avg('control_wards'):.1f}개 구매"),
+        ("멀티킬 (누적)",
+         f"{total('double_kills')} · {total('triple_kills')} · {total('quadra_kills')} · {total('penta_kills')}",
+         "더블 · 트리플 · 쿼드라 · 펜타"),
+        ("퍼스트 블러드", f"{fb}회", f"{fb / n * 100:.0f}% 경기"),
+        ("소속 팀 오브젝트 (평균)",
+         f"🐉 {obj_avg('dragons')} · 👑 {obj_avg('barons')} · 🗼 {obj_avg('towers')}",
+         f"공허 유충 {obj_avg('voidgrubs')} · 억제기 {obj_avg('inhibitors')}"),
+    ]
+    card_html = "".join(
+        f"<div style='border:1px solid #E2E8F0;border-radius:8px;background:#FFFFFF;padding:0.5rem 0.7rem;'>"
+        f"<div style='font-size:0.7rem;color:#64748B;'>{label}</div>"
+        f"<div style='font-size:1.05rem;font-weight:700;color:#1E293B;white-space:nowrap;'>{value}</div>"
+        f"<div style='font-size:0.7rem;color:#94A3B8;min-height:1em;'>{sub}</div></div>"
+        for label, value, sub in cards
+    )
+    st.markdown(
+        f"<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:0.5rem;'>"
+        f"{card_html}</div>",
+        unsafe_allow_html=True,
+    )
+    st.caption(f"※ 롤 클라이언트 경기 파일로 등록한 {n}경기 기준 평균입니다.")
 
 
 @st.dialog("플레이어 상세 정보", width="large")
@@ -1351,6 +1527,54 @@ def show_match_scoreboard(match: dict, highlight_puuid: str = "") -> None:
     ]
     max_dmg = max(all_dmg) if all_dmg else 0
 
+    # 롤 클라이언트 파일로 등록한 경기만 CS·골드·시야 등 세부 지표가 있음
+    has_ext = any(
+        "cs" in pi.get("stats", {})
+        for side in ["blue", "red"] for pi in match.get(f"{side}_team", [])
+    )
+    minutes = match.get("duration", 0) / 60
+    objectives = match.get("objectives", {})
+    th_c = ("padding:0.28rem 0.5rem;font-size:0.73rem;font-weight:600;color:#64748B;"
+            "background:#F8FAFC;white-space:nowrap;")
+
+    def _ext_cells(s: dict) -> str:
+        if not has_ext:
+            return ""
+        if "cs" not in s:
+            return "<td></td>" * 3
+        cs = s.get("cs", 0)
+        cs_pm = (f"<div style='font-size:0.68rem;color:#94A3B8;'>{cs / minutes:.1f}/분</div>"
+                 if minutes > 0 else "")
+        gold = s.get("gold", 0)
+        wards = (f"설치 {s.get('wards_placed', 0)} · 제거 {s.get('wards_killed', 0)}"
+                 f" · 제어 {s.get('control_wards', 0)}")
+        return (
+            f"<td style='padding:0.35rem 0.5rem;text-align:right;white-space:nowrap;'>"
+            f"<b style='color:#1E293B;font-size:0.82rem;'>{cs}</b>{cs_pm}</td>"
+            f"<td style='padding:0.35rem 0.5rem;text-align:right;white-space:nowrap;"
+            f"font-size:0.82rem;color:#B45309;font-weight:700;'>{gold / 1000:.1f}k</td>"
+            f"<td style='padding:0.35rem 0.5rem;text-align:right;white-space:nowrap;' title='{wards}'>"
+            f"<b style='color:#1E293B;font-size:0.82rem;'>{s.get('vision_score', 0)}</b>"
+            f"<div style='font-size:0.66rem;color:#94A3B8;'>{wards}</div></td>"
+        )
+
+    def _highlight_badges(s: dict) -> str:
+        badge = ("display:inline-block;border-radius:4px;padding:0 5px;margin-left:4px;"
+                 "font-size:0.66rem;font-weight:700;vertical-align:middle;")
+        out = ""
+        for key, label, color, bg in (("penta_kills", "펜타킬", "#B91C1C", "#FEE2E2"),
+                                      ("quadra_kills", "쿼드라킬", "#C2410C", "#FFEDD5"),
+                                      ("triple_kills", "트리플킬", "#A16207", "#FEF9C3")):
+            if s.get(key, 0) > 0:
+                cnt = s[key]
+                out += f"<span style='{badge}color:{color};background:{bg};'>{label}{' x' + str(cnt) if cnt > 1 else ''}</span>"
+                break
+        if s.get("first_blood"):
+            out += f"<span style='{badge}color:#BE123C;background:#FFE4E6;'>🩸 퍼블</span>"
+        if s.get("level"):
+            out += f"<span style='margin-left:4px;font-size:0.68rem;color:#94A3B8;'>Lv.{s['level']}</span>"
+        return out
+
     def _player_row(pi: dict, side: str) -> str:
         puuid = pi.get("puuid", "")
         name  = pi.get("name", "")
@@ -1407,11 +1631,13 @@ def show_match_scoreboard(match: dict, highlight_puuid: str = "") -> None:
             f"<tr style='background:{row_bg};border-bottom:1px solid #F1F5F9;'>"
             f"<td style='padding:0.35rem 0.5rem;width:36px;'>{champ_html}</td>"
             f"<td style='padding:0.35rem 0.5rem;{name_w}color:#1E293B;white-space:nowrap;'>"
-            f"{name}<span style='color:#94A3B8;font-size:0.75rem;font-weight:400;'>#{tag}</span></td>"
+            f"{name}<span style='color:#94A3B8;font-size:0.75rem;font-weight:400;'>#{tag}</span>"
+            f"{_highlight_badges(s)}</td>"
             f"<td style='padding:0.35rem 0.5rem;text-align:center;color:#64748B;white-space:nowrap;'>{pos_kr}</td>"
             f"<td style='padding:0.35rem 0.5rem;text-align:center;white-space:nowrap;'>{kda_str}</td>"
             f"<td style='padding:0.35rem 0.5rem;text-align:center;'>{kda_ratio}</td>"
             f"<td style='padding:0.35rem 0.8rem;text-align:right;'>{dmg_html}</td>"
+            f"{_ext_cells(s)}"
             f"</tr>"
         )
 
@@ -1430,12 +1656,13 @@ def show_match_scoreboard(match: dict, highlight_puuid: str = "") -> None:
         return (
             f"<div style='margin-bottom:0.6rem;border:1px solid #E2E8F0;border-radius:8px;overflow:hidden;'>"
             f"<div style='padding:0.4rem 0.7rem;background:{bg};border-left:4px solid {tc};"
-            f"display:flex;align-items:center;gap:0.5rem;'>"
+            f"display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;row-gap:0.3rem;'>"
             f"<span style='font-weight:700;color:#1E293B;'>{label}</span>"
             f"<span style='font-weight:800;color:{wl_color};font-size:0.82rem;'>{wl_label}</span>"
+            f"<span style='margin-left:auto;'>{objectives_html(objectives.get(side, {}))}</span>"
             f"</div>"
             f"<div style='overflow-x:auto;'>"
-            f"<table style='width:100%;border-collapse:collapse;min-width:460px;'>"
+            f"<table style='width:100%;border-collapse:collapse;min-width:{720 if has_ext else 460}px;'>"
             f"<thead><tr>"
             f"<th {th}></th>"
             f"<th {th}>플레이어</th>"
@@ -1443,7 +1670,10 @@ def show_match_scoreboard(match: dict, highlight_puuid: str = "") -> None:
             f"<th style='padding:0.28rem 0.5rem;text-align:center;font-size:0.73rem;font-weight:600;color:#64748B;background:#F8FAFC;'>K / D / A</th>"
             f"<th style='padding:0.28rem 0.5rem;text-align:center;font-size:0.73rem;font-weight:600;color:#64748B;background:#F8FAFC;'>KDA</th>"
             f"<th style='padding:0.28rem 0.8rem;text-align:right;font-size:0.73rem;font-weight:600;color:#64748B;background:#F8FAFC;'>딜량</th>"
-            f"</tr></thead>"
+            + (f"<th style='{th_c}text-align:right;'>CS</th>"
+               f"<th style='{th_c}text-align:right;'>골드</th>"
+               f"<th style='{th_c}text-align:right;'>시야</th>" if has_ext else "")
+            + f"</tr></thead>"
             f"<tbody>{rows}</tbody>"
             f"</table></div></div>"
         )
@@ -1460,8 +1690,14 @@ def show_match_scoreboard(match: dict, highlight_puuid: str = "") -> None:
             f"레드: {', '.join(r_bans) or '없음'}</div>"
         )
 
+    dur_html = ""
+    if match.get("duration"):
+        d = int(match["duration"])
+        dur_html = (f"<div style='font-size:0.75rem;color:#64748B;margin-bottom:0.35rem;'>"
+                    f"⏱ 경기 시간 {d // 60}분 {d % 60:02d}초</div>")
+
     st.markdown(
-        f"{_team_block('blue')}{_team_block('red')}{ban_html}",
+        f"{dur_html}{_team_block('blue')}{_team_block('red')}{ban_html}",
         unsafe_allow_html=True,
     )
 
@@ -1941,6 +2177,13 @@ with tab3:
                             _bv = st.session_state.get(f"bk_{_s}_{i}", 0)
                             st.session_state[f"bk_{_s}_{i}"] = st.session_state.get(f"rk_{_s}_{i}", 0)
                             st.session_state[f"rk_{_s}_{i}"] = _bv
+                        _be = st.session_state.get(f"lcu_ext_b_{i}", {})
+                        st.session_state[f"lcu_ext_b_{i}"] = st.session_state.get(f"lcu_ext_r_{i}", {})
+                        st.session_state[f"lcu_ext_r_{i}"] = _be
+                    _meta = st.session_state.get("lcu_import_meta")
+                    if _meta and _meta.get("objectives"):
+                        _obj = _meta["objectives"]
+                        _meta["objectives"] = {"blue": _obj.get("red", {}), "red": _obj.get("blue", {})}
                     st.session_state["_pick_gen"] = _ng
                     _g = _ng
 
@@ -2068,20 +2311,35 @@ with tab3:
                             "blue": [b for b in blue_bans if b],
                             "red":  [b for b in red_bans  if b],
                         }
+                        # 롤 클라이언트에서 불러온 세부 지표(CS·골드·시야 등)를 해당 자리 선수 기록에 합침
+                        lcu_meta = st.session_state.get("lcu_import_meta")
+                        if lcu_meta:
+                            for _pfx, _picks in (("b", blue_picks), ("r", red_picks)):
+                                for _i, _label in enumerate(_picks):
+                                    _ext = st.session_state.get(f"lcu_ext_{_pfx}_{_i}") or {}
+                                    _pu = label_to_player[_label]["puuid"]
+                                    if _ext and _pu in kda_inputs:
+                                        kda_inputs[_pu] = {**kda_inputs[_pu], **_ext}
                         # KDA가 모두 0이면 저장 안 함
                         final_stats = {
                             puuid: s for puuid, s in kda_inputs.items()
                             if any(v > 0 for v in s.values())
                         }
 
-                        lcu_meta = st.session_state.get("lcu_import_meta")
+                        lcu_extra = None
+                        if lcu_meta:
+                            lcu_extra = {"lcu_game_id": lcu_meta["game_id"]}
+                            if lcu_meta.get("duration_sec"):
+                                lcu_extra["duration"] = lcu_meta["duration_sec"]
+                            if any(lcu_meta.get("objectives", {}).values()):
+                                lcu_extra["objectives"] = lcu_meta["objectives"]
                         with st.spinner("전적 등록 중... (GitHub 저장에 잠시 시간이 걸릴 수 있습니다)"):
                             ok = record_match_batch(
                                 blue_team, red_team, winner_key,
                                 positions, champions, bans,
                                 player_stats=final_stats if final_stats else None,
                                 match_date=lcu_meta["date"] if lcu_meta else None,
-                                extra={"lcu_game_id": lcu_meta["game_id"]} if lcu_meta else None,
+                                extra=lcu_extra,
                             )
 
                         if ok:
@@ -2222,7 +2480,8 @@ with tab3:
                                     had_stats = bool(cur_s)
                                     entry = {**pm, "position": new_pos, "champion": new_champ}
                                     if has_stats or had_stats:
-                                        entry["stats"] = new_stats
+                                        # CS·골드·시야 등 세부 지표는 유지하고 KDA/딜량만 갱신
+                                        entry["stats"] = {**cur_s, **new_stats}
                                     new_list.append(entry)
 
                             # 밴 수정
