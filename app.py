@@ -694,8 +694,10 @@ def with_inhouse_only_mmr(players: list) -> list:
     return result
 
 
-def show_player_detail(player: dict):
-    """플레이어 상세 정보 렌더링 (포지션별 / 챔피언별 탭)"""
+def show_player_detail(player: dict, key_suffix: str = ""):
+    """플레이어 상세 정보 렌더링 (포지션별 / 챔피언별 탭)
+    key_suffix: 같은 플레이어 상세를 한 화면에 여러 번 그릴 때 위젯 키 충돌 방지용
+    """
     import pandas as pd
 
     stats = player.get("inhouse_stats", {})
@@ -729,7 +731,7 @@ def show_player_detail(player: dict):
         "통계 보기",
         ["포지션별 승률", "챔피언별 승률"],
         horizontal=True,
-        key=f"detail_view_{puuid}",
+        key=f"detail_view_{puuid}{key_suffix}",
         label_visibility="collapsed",
     )
 
@@ -826,6 +828,18 @@ def show_player_detail(player: dict):
             f"</div>",
             unsafe_allow_html=True,
         )
+
+
+@st.dialog("플레이어 상세 정보", width="large")
+def show_player_detail_dialog(player: dict):
+    """플레이어 상세 정보를 팝업(모달)으로 표시"""
+    st.markdown(
+        f"<div style='font-size:1.15rem;font-weight:700;color:#1E293B;margin-bottom:0.4rem;'>"
+        f"{player['name']}<span style='color:#94A3B8;font-weight:500;'>#{player.get('tag', '')}</span>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+    show_player_detail(player, key_suffix="_dlg")
 
 
 def _most_played_champ_for(player: dict, pos: str = "") -> str:
@@ -2289,6 +2303,7 @@ with tab4:
                 "승률": f"{wr*100:.1f}%" if total > 0 else "-",
                 "모스트 포지션": POSITION_KR.get(most_pos, most_pos) if most_pos else "-",
                 "_badges": badges,
+                "_player": p,
             })
 
         if not rows:
@@ -2302,65 +2317,120 @@ with tab4:
             }
             rows.sort(key=sort_key_map[lb_sort])
 
-            th = (
-                "style='padding:0.45rem 0.6rem;text-align:left;font-size:0.73rem;"
-                "font-weight:700;color:#475569;white-space:nowrap;"
-                "border-bottom:2px solid #CBD5E1;background:#F1F5F9;'"
+            # 닉네임을 클릭 가능한 버튼으로 만들기 위해 HTML 테이블 대신 컬럼 행으로 렌더링
+            # 컬럼 비율: 순위 / 닉네임 / 티어 / 내전 MMR / 전적 / 승률 / 포지션 / 배지
+            LB_COL_RATIOS = [0.7, 2.4, 2.0, 1.1, 1.1, 0.9, 0.9, 2.6]
+            nth_css = "\n".join(
+                f".st-key-lb_table [data-testid='stHorizontalBlock'] > div:nth-child({idx + 1})"
+                f" {{ flex: {ratio} 1 0 !important; min-width: 0 !important; }}"
+                for idx, ratio in enumerate(LB_COL_RATIOS)
             )
-            td_base = "padding:0.42rem 0.6rem;font-size:0.81rem;border-bottom:1px solid #F1F5F9;white-space:nowrap;"
-
-            header = (
-                f"<tr>"
-                f"<th {th}>순위</th>"
-                f"<th {th}>닉네임</th>"
-                f"<th {th}>티어</th>"
-                f"<th {th}>내전 MMR</th>"
-                f"<th {th}>전적</th>"
-                f"<th {th}>승률</th>"
-                f"<th {th}>포지션</th>"
-                f"<th {th}>배지</th>"
-                f"</tr>"
-            )
-
-            body = ""
-            for i, row in enumerate(rows):
-                medal = ["🥇", "🥈", "🥉"][i] if i < 3 else f"{i+1}위"
-                bg = "#FAFBFF" if i % 2 == 0 else "#FFFFFF"
-                wr_color = "#10B981" if row["_wr"] >= 0.6 else "#EF4444" if row["_wr"] < 0.4 else "#334155"
-                badge_list = row["_badges"]
-                if badge_list:
-                    badge_html = " ".join(
-                        f"<span style='display:inline-block;background:#F1F5F9;color:#334155;"
-                        f"border:1px solid #E2E8F0;border-radius:4px;padding:1px 6px;"
-                        f"font-size:0.7rem;font-weight:600;white-space:nowrap;"
-                        f"margin-right:3px;'>{b}</span>"
-                        for b in badge_list
-                    )
-                else:
-                    badge_html = "<span style='color:#CBD5E1;'>-</span>"
-
-                body += (
-                    f"<tr style='background:{bg};'>"
-                    f"<td style='{td_base}font-weight:700;'>{medal}</td>"
-                    f"<td style='{td_base}font-weight:700;color:#1E293B;'>{row['닉네임']}</td>"
-                    f"<td style='{td_base}'>{row['티어']}</td>"
-                    f"<td style='{td_base}text-align:right;font-weight:700;'>{row['내전 MMR']}</td>"
-                    f"<td style='{td_base}text-align:center;color:#475569;'>{row['전적']}</td>"
-                    f"<td style='{td_base}text-align:center;font-weight:700;color:{wr_color};'>{row['승률']}</td>"
-                    f"<td style='{td_base}text-align:center;color:#64748B;'>{row['모스트 포지션']}</td>"
-                    f"<td style='padding:0.42rem 0.6rem;font-size:0.81rem;border-bottom:1px solid #F1F5F9;"
-                    f"white-space:nowrap;'>{badge_html}</td>"
-                    f"</tr>"
-                )
-
             st.markdown(
-                f"<div style='overflow-x:auto;border:1px solid #E2E8F0;border-radius:8px;'>"
-                f"<table style='border-collapse:collapse;min-width:700px;width:100%;'>"
-                f"<thead>{header}</thead>"
-                f"<tbody>{body}</tbody>"
-                f"</table></div>",
+                f"""
+<style>
+.st-key-lb_table {{
+    overflow-x: auto; gap: 0 !important;
+    border: 1px solid #E2E8F0; border-radius: 8px; background: #FFFFFF;
+}}
+.st-key-lb_table [data-testid="stVerticalBlock"] {{ gap: 0 !important; }}
+.st-key-lb_table [data-testid="stVerticalBlockBorderWrapper"] {{
+    border: none !important; padding: 0 !important; box-shadow: none !important;
+    background: transparent !important; border-radius: 0 !important;
+}}
+.st-key-lb_table [data-testid="stHorizontalBlock"] {{
+    flex-wrap: nowrap !important; min-width: 760px; gap: 0.5rem !important;
+    align-items: center; padding: 0.3rem 0.6rem; border-bottom: 1px solid #F1F5F9;
+}}
+{nth_css}
+[class*="st-key-lb_row_even"] [data-testid="stHorizontalBlock"] {{ background: #FAFBFF; }}
+.st-key-lb_table_head [data-testid="stHorizontalBlock"] {{
+    background: #F1F5F9; border-bottom: 2px solid #CBD5E1;
+}}
+.st-key-lb_table .stButton > button {{
+    background: transparent !important; border: none !important; box-shadow: none !important;
+    padding: 0 !important; min-height: 0 !important; justify-content: flex-start;
+    text-align: left; color: #1E293B !important; cursor: pointer;
+}}
+.st-key-lb_table .stButton > button p {{ font-size: 0.81rem !important; font-weight: 700; }}
+.st-key-lb_table .stButton > button:hover p {{ color: #2563EB !important; text-decoration: underline; }}
+</style>
+""",
                 unsafe_allow_html=True,
             )
+
+            def _lb_cell(text: str, extra_style: str = "") -> str:
+                return (
+                    f"<div style='font-size:0.81rem;white-space:nowrap;overflow:hidden;"
+                    f"text-overflow:ellipsis;{extra_style}'>{text}</div>"
+                )
+
+            def _md_escape(text: str) -> str:
+                """버튼 라벨이 마크다운으로 해석되지 않도록 특수문자 이스케이프"""
+                for ch in "\\`*_[]~<>":
+                    text = text.replace(ch, "\\" + ch)
+                return text
+
+            st.caption("💡 닉네임을 클릭하면 플레이어 상세 정보를 볼 수 있습니다.")
+            lb_clicked_player = None
+            with st.container(key="lb_table"):
+                with st.container(key="lb_table_head"):
+                    head_style = "font-size:0.73rem;font-weight:700;color:#475569;"
+                    for col, label in zip(
+                        st.columns(LB_COL_RATIOS),
+                        ["순위", "닉네임", "티어", "내전 MMR", "전적", "승률", "포지션", "배지"],
+                    ):
+                        col.markdown(_lb_cell(label, head_style), unsafe_allow_html=True)
+
+                for i, row in enumerate(rows):
+                    medal = ["🥇", "🥈", "🥉"][i] if i < 3 else f"{i+1}위"
+                    wr_color = "#10B981" if row["_wr"] >= 0.6 else "#EF4444" if row["_wr"] < 0.4 else "#334155"
+                    badge_list = row["_badges"]
+                    if badge_list:
+                        badge_html = " ".join(
+                            f"<span style='display:inline-block;background:#F1F5F9;color:#334155;"
+                            f"border:1px solid #E2E8F0;border-radius:4px;padding:1px 6px;"
+                            f"font-size:0.7rem;font-weight:600;white-space:nowrap;"
+                            f"margin-right:3px;'>{b}</span>"
+                            for b in badge_list
+                        )
+                    else:
+                        badge_html = "<span style='color:#CBD5E1;'>-</span>"
+
+                    row_key = f"lb_row_{'even' if i % 2 == 0 else 'odd'}_{i}"
+                    with st.container(key=row_key):
+                        c_rank, c_name, c_tier, c_mmr, c_rec, c_wr, c_pos, c_badge = st.columns(LB_COL_RATIOS)
+                        c_rank.markdown(_lb_cell(medal, "font-weight:700;"), unsafe_allow_html=True)
+                        with c_name:
+                            if st.button(
+                                _md_escape(row["닉네임"]),
+                                key=f"lb_open_{row['_player']['puuid']}",
+                                help="클릭하면 상세 정보 팝업이 열립니다",
+                            ):
+                                lb_clicked_player = row["_player"]
+                        c_tier.markdown(_lb_cell(row["티어"]), unsafe_allow_html=True)
+                        c_mmr.markdown(
+                            _lb_cell(row["내전 MMR"], "text-align:right;font-weight:700;"),
+                            unsafe_allow_html=True,
+                        )
+                        c_rec.markdown(
+                            _lb_cell(row["전적"], "text-align:center;color:#475569;"),
+                            unsafe_allow_html=True,
+                        )
+                        c_wr.markdown(
+                            _lb_cell(row["승률"], f"text-align:center;font-weight:700;color:{wr_color};"),
+                            unsafe_allow_html=True,
+                        )
+                        c_pos.markdown(
+                            _lb_cell(row["모스트 포지션"], "text-align:center;color:#64748B;"),
+                            unsafe_allow_html=True,
+                        )
+                        c_badge.markdown(
+                            f"<div style='font-size:0.81rem;line-height:1.8;'>{badge_html}</div>",
+                            unsafe_allow_html=True,
+                        )
+
+            if lb_clicked_player is not None:
+                show_player_detail_dialog(lb_clicked_player)
 
         st.markdown("---")
 
@@ -2369,6 +2439,25 @@ with tab4:
         st.subheader("챔피언 통계")
         lb_all_matches = get_matches_cached()
         lb_url_map_stat = get_champion_url_map()
+
+        # 닉네임 변경 대응: 매치 기록의 이름 대신 PUUID 기준으로 집계하고 현재 닉네임으로 표시
+        lb_name_by_puuid: dict[str, str] = {}
+        for m in reversed(lb_all_matches):  # 오래된 경기 → 최신 경기 순 (최신 이름이 남도록)
+            for side in ["blue", "red"]:
+                for pi in m.get(f"{side}_team", []):
+                    if pi.get("puuid") and pi.get("name"):
+                        lb_name_by_puuid[pi["puuid"]] = pi["name"]
+        for p in lb_players:  # 등록된 플레이어는 현재 닉네임 우선
+            if p.get("puuid"):
+                lb_name_by_puuid[p["puuid"]] = p["name"]
+
+        def _lb_pid(pi: dict) -> str:
+            """매치 참가자 식별키 (PUUID 우선, 없으면 이름)"""
+            return pi.get("puuid") or pi.get("name", "")
+
+        def _lb_disp(pid: str) -> str:
+            """식별키 → 현재 닉네임"""
+            return lb_name_by_puuid.get(pid, pid)
 
         # 집계
         ban_counter: dict[str, int] = {}
@@ -2592,7 +2681,7 @@ with tab4:
                 is_win = side == winner
                 team = m.get(f"{side}_team", [])
                 champs  = [pi.get("champion", "") for pi in team if pi.get("champion")]
-                players = [pi.get("name", "")    for pi in team if pi.get("name")]
+                players = [_lb_pid(pi) for pi in team if _lb_pid(pi)]
                 for a, b in combinations(sorted(champs), 2):
                     key = (a, b)
                     rec = champ_pair_record.setdefault(key, {"win": 0, "loss": 0})
@@ -2620,7 +2709,53 @@ with tab4:
             )[:10]
 
         top_champ_pairs  = _pair_wr_list(champ_pair_record,  MIN_CHAMP_PAIR_GAMES)
-        top_player_pairs = _pair_wr_list(player_pair_record, MIN_PLAYER_PAIR_GAMES)
+        top_player_pairs = [
+            (_lb_disp(a), _lb_disp(b), *rest)
+            for a, b, *rest in _pair_wr_list(player_pair_record, MIN_PLAYER_PAIR_GAMES)
+        ]
+
+        def _champ_pair_row(rank_i, a, b, wins, total, wr):
+            medal = _MEDALS[rank_i] if rank_i < len(_MEDALS) else f"{rank_i+1}위"
+            url_a = lb_url_map_stat.get(a, "")
+            url_b = lb_url_map_stat.get(b, "")
+            wr_color = "#16A34A" if wr >= 0.5 else "#DC2626"
+            st.markdown(
+                f"<div style='display:flex;align-items:center;padding:0.3rem 0;"
+                f"border-bottom:1px solid #F1F5F9;gap:6px;'>"
+                f"<span style='font-size:0.82rem;width:28px;flex-shrink:0;'>{medal}</span>"
+                f"{_duo_img(url_a, a)}"
+                f"<span style='font-size:0.78rem;color:#64748B;margin:0 2px;'>+</span>"
+                f"{_duo_img(url_b, b)}"
+                f"<div style='flex:1;margin-left:6px;'>"
+                f"<span style='font-weight:700;font-size:0.85rem;'>{a}</span>"
+                f"<span style='font-size:0.78rem;color:#94A3B8;'> + {b}</span>"
+                f"</div>"
+                f"<span style='font-size:0.75rem;color:#94A3B8;margin-right:8px;'>"
+                f"{wins}승 {total-wins}패</span>"
+                f"<span style='font-size:0.88rem;font-weight:700;color:{wr_color};'>"
+                f"{wr*100:.1f}%</span>"
+                f"</div>",
+                unsafe_allow_html=True
+            )
+
+        def _player_pair_row(rank_i, a, b, wins, total, wr):
+            medal = _MEDALS[rank_i] if rank_i < len(_MEDALS) else f"{rank_i+1}위"
+            wr_color = "#16A34A" if wr >= 0.5 else "#DC2626"
+            st.markdown(
+                f"<div style='display:flex;align-items:center;padding:0.3rem 0;"
+                f"border-bottom:1px solid #F1F5F9;gap:6px;'>"
+                f"<span style='font-size:0.82rem;width:28px;flex-shrink:0;'>{medal}</span>"
+                f"<div style='flex:1;'>"
+                f"<span style='font-weight:700;font-size:0.88rem;'>{a}</span>"
+                f"<span style='font-size:0.82rem;color:#94A3B8;'> + {b}</span>"
+                f"</div>"
+                f"<span style='font-size:0.75rem;color:#94A3B8;margin-right:8px;'>"
+                f"{wins}승 {total-wins}패</span>"
+                f"<span style='font-size:0.88rem;font-weight:700;color:{wr_color};'>"
+                f"{wr*100:.1f}%</span>"
+                f"</div>",
+                unsafe_allow_html=True
+            )
 
         pair_col1, pair_col2 = st.columns(2)
 
@@ -2629,29 +2764,6 @@ with tab4:
             if not top_champ_pairs:
                 st.caption(f"데이터 없음 (최소 {MIN_CHAMP_PAIR_GAMES}판 이상 필요)")
             else:
-                def _champ_pair_row(rank_i, a, b, wins, total, wr):
-                    medal = _MEDALS[rank_i] if rank_i < len(_MEDALS) else f"{rank_i+1}위"
-                    url_a = lb_url_map_stat.get(a, "")
-                    url_b = lb_url_map_stat.get(b, "")
-                    wr_color = "#16A34A" if wr >= 0.5 else "#DC2626"
-                    st.markdown(
-                        f"<div style='display:flex;align-items:center;padding:0.3rem 0;"
-                        f"border-bottom:1px solid #F1F5F9;gap:6px;'>"
-                        f"<span style='font-size:0.82rem;width:28px;flex-shrink:0;'>{medal}</span>"
-                        f"{_duo_img(url_a, a)}"
-                        f"<span style='font-size:0.78rem;color:#64748B;margin:0 2px;'>+</span>"
-                        f"{_duo_img(url_b, b)}"
-                        f"<div style='flex:1;margin-left:6px;'>"
-                        f"<span style='font-weight:700;font-size:0.85rem;'>{a}</span>"
-                        f"<span style='font-size:0.78rem;color:#94A3B8;'> + {b}</span>"
-                        f"</div>"
-                        f"<span style='font-size:0.75rem;color:#94A3B8;margin-right:8px;'>"
-                        f"{wins}승 {total-wins}패</span>"
-                        f"<span style='font-size:0.88rem;font-weight:700;color:{wr_color};'>"
-                        f"{wr*100:.1f}%</span>"
-                        f"</div>",
-                        unsafe_allow_html=True
-                    )
                 for rank_i, row in enumerate(top_champ_pairs[:5]):
                     _champ_pair_row(rank_i, *row)
                 if len(top_champ_pairs) > 5:
@@ -2665,24 +2777,6 @@ with tab4:
             if not top_player_pairs:
                 st.caption(f"데이터 없음 (최소 {MIN_PLAYER_PAIR_GAMES}판 이상 필요)")
             else:
-                def _player_pair_row(rank_i, a, b, wins, total, wr):
-                    medal = _MEDALS[rank_i] if rank_i < len(_MEDALS) else f"{rank_i+1}위"
-                    wr_color = "#16A34A" if wr >= 0.5 else "#DC2626"
-                    st.markdown(
-                        f"<div style='display:flex;align-items:center;padding:0.3rem 0;"
-                        f"border-bottom:1px solid #F1F5F9;gap:6px;'>"
-                        f"<span style='font-size:0.82rem;width:28px;flex-shrink:0;'>{medal}</span>"
-                        f"<div style='flex:1;'>"
-                        f"<span style='font-weight:700;font-size:0.88rem;'>{a}</span>"
-                        f"<span style='font-size:0.82rem;color:#94A3B8;'> + {b}</span>"
-                        f"</div>"
-                        f"<span style='font-size:0.75rem;color:#94A3B8;margin-right:8px;'>"
-                        f"{wins}승 {total-wins}패</span>"
-                        f"<span style='font-size:0.88rem;font-weight:700;color:{wr_color};'>"
-                        f"{wr*100:.1f}%</span>"
-                        f"</div>",
-                        unsafe_allow_html=True
-                    )
                 for rank_i, row in enumerate(top_player_pairs[:5]):
                     _player_pair_row(rank_i, *row)
                 if len(top_player_pairs) > 5:
@@ -2696,7 +2790,7 @@ with tab4:
 
         most_played_player_pairs = sorted(
             [
-                (a, b, d["win"], d["win"] + d["loss"])
+                (_lb_disp(a), _lb_disp(b), d["win"], d["win"] + d["loss"])
                 for (a, b), d in player_pair_record.items()
             ],
             key=lambda x: -x[3]
@@ -2708,10 +2802,10 @@ with tab4:
             for side in ["blue", "red"]:
                 is_win = side == winner
                 team = m.get(f"{side}_team", [])
-                adc_name = next((pi.get("name") for pi in team
-                                  if pi.get("position") == "ADC" and pi.get("name")), None)
-                sup_name = next((pi.get("name") for pi in team
-                                  if pi.get("position") == "SUP" and pi.get("name")), None)
+                adc_name = next((_lb_pid(pi) for pi in team
+                                  if pi.get("position") == "ADC" and _lb_pid(pi)), None)
+                sup_name = next((_lb_pid(pi) for pi in team
+                                  if pi.get("position") == "SUP" and _lb_pid(pi)), None)
                 if not adc_name or not sup_name:
                     continue
                 key = tuple(sorted([adc_name, sup_name]))
@@ -2723,7 +2817,7 @@ with tab4:
 
         most_played_bot_pairs = sorted(
             [
-                (a, b, d["win"], d["win"] + d["loss"])
+                (_lb_disp(a), _lb_disp(b), d["win"], d["win"] + d["loss"])
                 for (a, b), d in bot_duo_games_record.items()
             ],
             key=lambda x: -x[3]
@@ -2869,49 +2963,124 @@ with tab4:
                        "ADC": "🏹 원딜", "SUP": "💊 서포터"}
         POS_MEDALS  = ["🥇", "🥈", "🥉"]
 
-        pos_stat_cols = st.columns(5)
-        for col, pos in zip(pos_stat_cols, POSITIONS):
-            with col:
-                st.markdown(f"**{POS_KR_ICON[pos]}**")
-                candidates = sorted(
-                    [
-                        (c, d["win"], d["win"] + d["loss"],
-                         d["win"] / (d["win"] + d["loss"]))
-                        for c, d in pos_champ_record[pos].items()
-                        if d["win"] + d["loss"] >= MIN_POS_GAMES
-                    ],
-                    key=lambda x: (-x[3], -x[2])
-                )[:3]
-                if not candidates:
-                    st.caption("데이터 없음")
-                    continue
-                for rank_i, (champ, wins, total, wr) in enumerate(candidates):
-                    img_url = lb_url_map_stat.get(champ, "")
-                    img_html = (
-                        f"<img src='{img_url}' width='36' height='36' "
-                        f"style='border-radius:50%;border:2px solid #E2E8F0;"
-                        f"vertical-align:middle;margin-right:6px;'>"
-                        if img_url else
-                        f"<span style='display:inline-block;width:36px;height:36px;"
-                        f"border-radius:50%;background:#F1F5F9;border:2px solid #E2E8F0;"
-                        f"vertical-align:middle;margin-right:6px;'></span>"
-                    )
-                    wr_color = "#16A34A" if wr >= 0.5 else "#DC2626"
-                    medal = POS_MEDALS[rank_i]
-                    st.markdown(
-                        f"<div style='display:flex;align-items:center;"
-                        f"padding:0.25rem 0;border-bottom:1px solid #F1F5F9;'>"
-                        f"<span style='font-size:0.8rem;width:18px;'>{medal}</span>"
-                        f"{img_html}"
-                        f"<div style='flex:1;min-width:0;'>"
-                        f"<div style='font-weight:700;font-size:0.82rem;"
-                        f"white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{champ}</div>"
-                        f"<div style='font-size:0.72rem;color:#94A3B8;'>{wins}승 {total-wins}패</div>"
-                        f"</div>"
-                        f"<span style='font-size:0.82rem;font-weight:700;"
-                        f"color:{wr_color};margin-left:4px;'>{wr*100:.0f}%</span>"
-                        f"</div>",
-                        unsafe_allow_html=True
-                    )
+        def _render_pos_champ_rank(lowest: bool) -> None:
+            """포지션별 챔피언 승률 TOP 3 (lowest=True 이면 승률 낮은 BOTTOM 3)"""
+            pos_stat_cols = st.columns(5)
+            for col, pos in zip(pos_stat_cols, POSITIONS):
+                with col:
+                    st.markdown(f"**{POS_KR_ICON[pos]}**")
+                    candidates = sorted(
+                        [
+                            (c, d["win"], d["win"] + d["loss"],
+                             d["win"] / (d["win"] + d["loss"]))
+                            for c, d in pos_champ_record[pos].items()
+                            if d["win"] + d["loss"] >= MIN_POS_GAMES
+                        ],
+                        key=(lambda x: (x[3], -x[2])) if lowest else (lambda x: (-x[3], -x[2]))
+                    )[:3]
+                    if not candidates:
+                        st.caption("데이터 없음")
+                        continue
+                    _render_pos_champ_rows(candidates)
 
+        def _render_pos_champ_rows(candidates) -> None:
+            for rank_i, (champ, wins, total, wr) in enumerate(candidates):
+                img_url = lb_url_map_stat.get(champ, "")
+                img_html = (
+                    f"<img src='{img_url}' width='36' height='36' "
+                    f"style='border-radius:50%;border:2px solid #E2E8F0;"
+                    f"vertical-align:middle;margin-right:6px;'>"
+                    if img_url else
+                    f"<span style='display:inline-block;width:36px;height:36px;"
+                    f"border-radius:50%;background:#F1F5F9;border:2px solid #E2E8F0;"
+                    f"vertical-align:middle;margin-right:6px;'></span>"
+                )
+                wr_color = "#16A34A" if wr >= 0.5 else "#DC2626"
+                medal = POS_MEDALS[rank_i]
+                st.markdown(
+                    f"<div style='display:flex;align-items:center;"
+                    f"padding:0.25rem 0;border-bottom:1px solid #F1F5F9;'>"
+                    f"<span style='font-size:0.8rem;width:18px;'>{medal}</span>"
+                    f"{img_html}"
+                    f"<div style='flex:1;min-width:0;'>"
+                    f"<div style='font-weight:700;font-size:0.82rem;"
+                    f"white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{champ}</div>"
+                    f"<div style='font-size:0.72rem;color:#94A3B8;'>{wins}승 {total-wins}패</div>"
+                    f"</div>"
+                    f"<span style='font-size:0.82rem;font-weight:700;"
+                    f"color:{wr_color};margin-left:4px;'>{wr*100:.0f}%</span>"
+                    f"</div>",
+                    unsafe_allow_html=True
+                )
+
+        _render_pos_champ_rank(lowest=False)
         st.caption(f"※ {MIN_POS_GAMES}판 이상 플레이한 챔피언만 집계")
+
+        # ── 포지션별 승률 BOTTOM 3 챔피언 ─────────────────────────
+        st.markdown("---")
+        st.subheader("포지션별 승률 BOTTOM 3 챔피언")
+        _render_pos_champ_rank(lowest=True)
+        st.caption(f"※ {MIN_POS_GAMES}판 이상 플레이한 챔피언만 집계")
+
+        # ── 미드-정글 챔피언 조합 / 플레이어 조합 승률 TOP 10 ─────
+        st.markdown("---")
+        MIN_MJ_CHAMP_GAMES  = 3
+        MIN_MJ_PLAYER_GAMES = 3
+
+        mj_champ_record: dict = {}
+        mj_player_record: dict = {}
+        for m in lb_all_matches:
+            winner = m.get("winner", "")
+            for side in ["blue", "red"]:
+                is_win = side == winner
+                team = m.get(f"{side}_team", [])
+                mid = next((pi for pi in team if pi.get("position") == "MID"), None)
+                jng = next((pi for pi in team if pi.get("position") == "JNG"), None)
+                if not mid or not jng:
+                    continue
+                pairs = []
+                if mid.get("champion") and jng.get("champion"):
+                    pairs.append((mj_champ_record, tuple(sorted([mid["champion"], jng["champion"]]))))
+                if _lb_pid(mid) and _lb_pid(jng):
+                    pairs.append((mj_player_record, tuple(sorted([_lb_pid(mid), _lb_pid(jng)]))))
+                for record, key in pairs:
+                    rec = record.setdefault(key, {"win": 0, "loss": 0})
+                    if is_win:
+                        rec["win"] += 1
+                    else:
+                        rec["loss"] += 1
+
+        top_mj_champ_pairs = _pair_wr_list(mj_champ_record, MIN_MJ_CHAMP_GAMES)
+        top_mj_player_pairs = [
+            (_lb_disp(a), _lb_disp(b), *rest)
+            for a, b, *rest in _pair_wr_list(mj_player_record, MIN_MJ_PLAYER_GAMES)
+        ]
+
+        mj_col1, mj_col2 = st.columns(2)
+        with mj_col1:
+            st.markdown("**⚡🌲 미드-정글 챔피언 조합 승률 TOP 10**")
+            st.caption("미드/정글 역할 무관")
+            if not top_mj_champ_pairs:
+                st.caption(f"데이터 없음 (최소 {MIN_MJ_CHAMP_GAMES}판 이상 필요)")
+            else:
+                for rank_i, row in enumerate(top_mj_champ_pairs[:5]):
+                    _champ_pair_row(rank_i, *row)
+                if len(top_mj_champ_pairs) > 5:
+                    with st.expander("6~10위 더 보기"):
+                        for rank_i, row in enumerate(top_mj_champ_pairs[5:], start=5):
+                            _champ_pair_row(rank_i, *row)
+                st.caption(f"※ {MIN_MJ_CHAMP_GAMES}판 이상 함께한 조합만 집계")
+
+        with mj_col2:
+            st.markdown("**⚡🌲 미드-정글 플레이어 조합 승률 TOP 10**")
+            st.caption("미드/정글 역할 무관")
+            if not top_mj_player_pairs:
+                st.caption(f"데이터 없음 (최소 {MIN_MJ_PLAYER_GAMES}판 이상 필요)")
+            else:
+                for rank_i, row in enumerate(top_mj_player_pairs[:5]):
+                    _player_pair_row(rank_i, *row)
+                if len(top_mj_player_pairs) > 5:
+                    with st.expander("6~10위 더 보기"):
+                        for rank_i, row in enumerate(top_mj_player_pairs[5:], start=5):
+                            _player_pair_row(rank_i, *row)
+                st.caption(f"※ {MIN_MJ_PLAYER_GAMES}판 이상 함께한 조합만 집계")
