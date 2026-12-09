@@ -8,6 +8,7 @@ import json
 import uuid
 import time
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 
 import streamlit as st
 from github import GithubException
@@ -21,6 +22,7 @@ from riot_api import (
     POSITIONS,
     get_league_entries_by_puuid,
     get_account_by_puuid,
+    get_puuid,
 )
 from balancer import (
     find_balanced_teams,
@@ -328,7 +330,8 @@ def save_matches(matches: list, commit_msg: str = "update: matches data") -> boo
 
 
 def record_match_batch(blue_team, red_team, winner, positions,
-                       champions=None, bans=None, player_stats=None) -> bool:
+                       champions=None, bans=None, player_stats=None,
+                       match_date=None, extra=None) -> bool:
     """
     모든 플레이어 stats 일괄 업데이트 + matches.json 저장 (총 2회 GitHub 커밋)
     positions: {puuid: position_str}
@@ -336,6 +339,8 @@ def record_match_batch(blue_team, red_team, winner, positions,
     bans: {"blue": [champ,...], "red": [champ,...]}  (optional)
     player_stats: {puuid: {"kills":int,"deaths":int,"assists":int,"damage":int}}  (optional)
     winner: "blue" or "red"
+    match_date: "YYYY-MM-DD HH:MM" 실제 경기 시각 (optional, 없으면 등록 시각)
+    extra: 경기 기록에 함께 저장할 추가 정보 (optional, 예: {"lcu_game_id": 123})
     """
     if champions is None:
         champions = {}
@@ -349,7 +354,7 @@ def record_match_batch(blue_team, red_team, winner, positions,
     match_id = str(uuid.uuid4())[:8]
     match_record = {
         "id": match_id,
-        "date": datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M"),
+        "date": match_date or datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M"),
         "blue_team": [],
         "red_team": [],
         "winner": winner,
@@ -415,6 +420,9 @@ def record_match_batch(blue_team, red_team, winner, positions,
             if puuid in player_stats:
                 entry["stats"] = player_stats[puuid]
             match_record[f"{side}_team"].append(entry)
+
+    if extra:
+        match_record.update({k: v for k, v in extra.items() if k not in match_record})
 
     ok1 = save_players(list(player_map.values()), commit_message=f"update: match {match_id}")
     matches = load_matches()
@@ -635,6 +643,383 @@ def get_champion_url_map() -> dict[str, str]:
         return {c["name"]: base + c["image"]["full"] for c in data["data"].values()}
     except Exception:
         return {}
+
+
+@st.cache_data(ttl=3600 * 24)
+def get_champion_id_name_map() -> dict[int, str]:
+    """챔피언 숫자 ID → 한국어 챔피언 이름 (Data Dragon). 실패 시 빈 딕셔너리."""
+    try:
+        import requests as _req
+        ver = _req.get(
+            "https://ddragon.leagueoflegends.com/api/versions.json", timeout=5
+        ).json()[0]
+        data = _req.get(
+            f"https://ddragon.leagueoflegends.com/cdn/{ver}/data/ko_KR/champion.json",
+            timeout=10,
+        ).json()
+        return {int(c["key"]): c["name"] for c in data["data"].values()}
+    except Exception:
+        return {}
+
+
+# ─── 롤 클라이언트(LCU) 경기 파일 가져오기 ────────────────────────
+# tools/lcu_export.py 가 만든 JSON을 읽어 전적 입력 폼을 자동으로 채운다.
+
+LCU_EXPORT_FORMAT = "lol-civil-war/lcu-custom-game"
+SMITE_SPELL_ID = 11
+TOOLS_DIR = Path(__file__).resolve().parent / "tools"
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _lookup_riot_account(game_name: str, tag_line: str) -> dict:
+    """Riot ID → 계정 정보 (닉네임이 바뀐 플레이어를 PUUID로 찾기 위해 사용)"""
+    return get_puuid(game_name, tag_line)
+
+
+def infer_team_positions(team: list[dict]) -> list[str]:
+    """
+    한 팀 5명의 포지션을 추정한다. (내전 기록은 포지션 정보가 부정확함)
+    1) 강타 보유자 → 정글  2) 라인/역할 정보  3) 바텀 2명은 CS 많은 쪽이 원딜
+    4) 남은 인원: CS가 가장 적은 사람 → 서포터, 나머지는 남은 포지션(주로 탑)
+    """
+    assigned: list[str | None] = [None] * len(team)
+    taken: set[str] = set()
+
+    def _assign(i: int, pos: str) -> None:
+        if assigned[i] is None and pos not in taken:
+            assigned[i] = pos
+            taken.add(pos)
+
+    smiters = [i for i, p in enumerate(team) if SMITE_SPELL_ID in (p.get("spell1Id"), p.get("spell2Id"))]
+    if len(smiters) == 1:
+        _assign(smiters[0], "JNG")
+
+    lane_map = {"TOP": "TOP", "MIDDLE": "MID", "MID": "MID", "JUNGLE": "JNG"}
+    for i, p in enumerate(team):
+        lane = str(p.get("lane", "")).upper()
+        role = str(p.get("role", "")).upper()
+        if lane in lane_map:
+            _assign(i, lane_map[lane])
+        elif lane in ("BOTTOM", "BOT"):
+            if role in ("CARRY", "DUO_CARRY"):
+                _assign(i, "ADC")
+            elif role in ("SUPPORT", "DUO_SUPPORT"):
+                _assign(i, "SUP")
+
+    bottoms = [i for i, p in enumerate(team)
+               if assigned[i] is None and str(p.get("lane", "")).upper() in ("BOTTOM", "BOT")]
+    for i in sorted(bottoms, key=lambda i: -team[i].get("cs", 0)):
+        for pos in ("ADC", "SUP"):
+            if pos not in taken:
+                _assign(i, pos)
+                break
+
+    rest = [i for i in range(len(team)) if assigned[i] is None]
+    remaining = [pos for pos in POSITIONS if pos not in taken]
+    if rest and "SUP" in remaining:
+        i = min(rest, key=lambda i: team[i].get("cs", 0))
+        _assign(i, "SUP")
+        rest.remove(i)
+        remaining.remove("SUP")
+    for i, pos in zip(rest, remaining):
+        _assign(i, pos)
+    return [pos or "TOP" for pos in assigned]
+
+
+def build_lcu_import_plan(data: dict, players: list, matches: list,
+                          overrides: dict | None = None) -> dict:
+    """
+    LCU 경기 파일 → 전적 입력 폼에 채울 내용(plan)
+    overrides: {게임 Riot ID: 등록 플레이어 라벨} — 자동으로 못 찾은 아이디(부캐 등)를
+               관리자가 이번 경기에 한해 등록 플레이어로 직접 연결한 것
+    반환: {"errors", "warnings", "game_id", "date", "duration_min", "winner",
+           "blue": [slot...], "red": [slot...], "bans": {"blue": [...], "red": [...]},
+           "manual_candidates": [자동 연결 실패한 Riot ID...]}
+    slot: {"riot_id", "player"(등록 플레이어 또는 None), "matched_by"("auto"/"manual"/None),
+           "position", "champion", "kills", "deaths", "assists", "damage"}
+    """
+    plan: dict = {"errors": [], "warnings": [], "blue": [], "red": [],
+                  "bans": {"blue": [], "red": []}, "manual_candidates": []}
+    overrides = overrides or {}
+    if not isinstance(data, dict) or data.get("format") != LCU_EXPORT_FORMAT:
+        plan["errors"].append("롤 클라이언트 내보내기 파일(custom_game_*.json)이 아닙니다.")
+        return plan
+
+    plan["game_id"] = data.get("gameId")
+    plan["date"] = data.get("date")
+    plan["duration_min"] = int(data.get("gameDuration", 0)) // 60
+    plan["winner"] = data.get("winner")
+    if plan["winner"] not in ("blue", "red"):
+        plan["errors"].append("승리팀 정보를 읽을 수 없습니다.")
+
+    champ_by_id = get_champion_id_name_map()
+    if not champ_by_id:
+        plan["warnings"].append("챔피언 이름 목록을 불러오지 못해 챔피언/밴은 비워둡니다.")
+
+    by_label = {f"{p['name']}#{p.get('tag', '')}".casefold(): p for p in players}
+    by_puuid = {p["puuid"]: p for p in players}
+
+    for side in ("blue", "red"):
+        team = [p for p in data.get("players", []) if p.get("team") == side]
+        if len(team) != 5:
+            plan["errors"].append(f"{'블루' if side == 'blue' else '레드'}팀 인원이 {len(team)}명입니다. (5명 필요)")
+            continue
+        positions = infer_team_positions(team)
+        slots = []
+        for lp, pos in zip(team, positions):
+            game_name, tag_line = lp.get("gameName", ""), lp.get("tagLine", "")
+            riot_id = f"{game_name}#{tag_line}"
+            player = by_label.get(riot_id.casefold())
+            if player is None and game_name and tag_line:
+                acc = _lookup_riot_account(game_name, tag_line)
+                if "error" not in acc:
+                    player = by_puuid.get(acc["puuid"])
+                    if player is not None:
+                        plan["warnings"].append(
+                            f"닉네임 변경 감지: 등록된 '{player['name']}#{player.get('tag', '')}' → "
+                            f"현재 '{riot_id}' (같은 계정으로 연결했습니다)"
+                        )
+            matched_by = "auto" if player is not None else None
+            if player is None:
+                plan["manual_candidates"].append(riot_id)
+                chosen = overrides.get(riot_id)
+                if chosen:
+                    player = by_label.get(chosen.casefold())
+                    matched_by = "manual" if player is not None else None
+            champ_id = lp.get("championId", 0)
+            champ = champ_by_id.get(champ_id, "")
+            if champ_by_id and not champ:
+                plan["warnings"].append(f"{riot_id}: 챔피언(ID {champ_id})을 찾지 못해 비워둡니다.")
+            slots.append({
+                "riot_id": riot_id, "player": player, "matched_by": matched_by,
+                "position": pos, "champion": champ,
+                "kills": int(lp.get("kills", 0)), "deaths": int(lp.get("deaths", 0)),
+                "assists": int(lp.get("assists", 0)), "damage": int(lp.get("damage", 0)),
+            })
+        slots.sort(key=lambda s: POSITIONS.index(s["position"]))
+        plan[side] = slots
+        plan["bans"][side] = [champ_by_id[c] for c in data.get("bans", {}).get(side, []) if c in champ_by_id]
+
+    all_slots = plan["blue"] + plan["red"]
+    unregistered = [s["riot_id"] for s in all_slots if s["player"] is None]
+    if unregistered:
+        plan["errors"].append(
+            "등록되지 않은 아이디가 있습니다: " + ", ".join(unregistered)
+            + " → 위 '등록되지 않은 아이디 연결'에서 플레이어를 고르거나, "
+            "'플레이어 등록' 탭에서 먼저 등록해주세요."
+        )
+    matched = [s["player"]["puuid"] for s in all_slots if s["player"] is not None]
+    if len(matched) != len(set(matched)):
+        plan["errors"].append("같은 등록 플레이어가 두 자리 이상에 연결되었습니다. 연결을 확인해주세요.")
+
+    gid = plan.get("game_id")
+    dup = next((m for m in matches if gid and str(m.get("lcu_game_id")) == str(gid)), None)
+    if dup:
+        plan["errors"].append(f"이미 등록된 경기입니다. ({dup['date']} · 경기 ID {dup['id']})")
+    elif not plan["errors"] and plan.get("date"):
+        # 수동으로 먼저 등록한 같은 경기가 있는지 (같은 10명 + 경기 후 12시간 이내 등록)
+        try:
+            game_dt = datetime.strptime(plan["date"], "%Y-%m-%d %H:%M")
+            blue_set = {s["player"]["puuid"] for s in plan["blue"]}
+            for m in matches:
+                m_dt = datetime.strptime(m["date"], "%Y-%m-%d %H:%M")
+                m_sets = ({p["puuid"] for p in m.get("blue_team", [])},
+                          {p["puuid"] for p in m.get("red_team", [])})
+                if blue_set in m_sets and timedelta(0) <= m_dt - game_dt <= timedelta(hours=12):
+                    plan["warnings"].append(
+                        f"같은 팀 구성의 경기가 {m['date']}에 이미 등록되어 있습니다 (경기 ID {m['id']}). "
+                        "중복 등록이 아닌지 확인해주세요."
+                    )
+                    break
+        except (ValueError, KeyError):
+            pass
+    return plan
+
+
+_ADMIN_FORM_EXTRA_KEYS = (
+    [f"{t}_{s}_{i}" for t in ("bk", "rk") for s in ("k", "d", "a", "dmg") for i in range(5)]
+    + [f"{t}_ban_{i}" for t in ("b", "r") for i in range(5)]
+    + ["admin_winner"]
+)
+
+
+def _apply_lcu_plan(plan: dict, champ_options: list) -> None:
+    """(버튼 콜백) 불러온 경기 내용을 전적 입력 폼 위젯 상태에 채운다."""
+    ss = st.session_state
+    valid = set(champ_options)
+    ng = ss.get("_pick_gen", 0) + 1  # 새 키 세대로 선수/포지션/챔피언 위젯을 새로 만든다
+    for side, pfx, kpfx in (("blue", "b", "bk"), ("red", "r", "rk")):
+        for i, slot in enumerate(plan[side]):
+            p = slot["player"]
+            ss[f"{pfx}_pick_{i}_g{ng}"] = f"{p['name']}#{p['tag']}"
+            ss[f"{pfx}_pos_{i}_g{ng}"] = slot["position"]
+            ss[f"{pfx}_champ_{i}_g{ng}"] = slot["champion"] if slot["champion"] in valid else ""
+            ss[f"{kpfx}_k_{i}"] = min(slot["kills"], 99)
+            ss[f"{kpfx}_d_{i}"] = min(slot["deaths"], 99)
+            ss[f"{kpfx}_a_{i}"] = min(slot["assists"], 99)
+            ss[f"{kpfx}_dmg_{i}"] = min(slot["damage"], 200000)
+        bans = [b for b in plan["bans"][side] if b in valid]
+        for i in range(5):
+            ss[f"{pfx}_ban_{i}"] = bans[i] if i < len(bans) else ""
+    ss["admin_winner"] = "블루팀" if plan["winner"] == "blue" else "레드팀"
+    ss["_pick_gen"] = ng
+    ss["lcu_import_meta"] = {
+        "game_id": plan["game_id"], "date": plan["date"], "duration_min": plan["duration_min"],
+    }
+    ss["lcu_uploader_gen"] = ss.get("lcu_uploader_gen", 0) + 1  # 업로드 파일/미리보기 비우기
+
+
+def _reset_admin_form() -> None:
+    """(버튼 콜백) 불러온 경기를 취소하고 전적 입력 폼을 초기 상태로 되돌린다."""
+    ss = st.session_state
+    ss["_pick_gen"] = ss.get("_pick_gen", 0) + 1
+    for k in _ADMIN_FORM_EXTRA_KEYS:
+        ss.pop(k, None)
+    ss.pop("lcu_import_meta", None)
+
+
+def _lcu_preview_html(plan: dict) -> str:
+    """불러온 경기 미리보기 표 (팀별 포지션/플레이어/챔피언/KDA/딜량)"""
+    th = ("padding:0.35rem 0.5rem;font-size:0.72rem;font-weight:700;color:#475569;"
+          "background:#F1F5F9;border-bottom:1px solid #CBD5E1;text-align:left;white-space:nowrap;")
+    td = "padding:0.32rem 0.5rem;font-size:0.8rem;border-bottom:1px solid #F1F5F9;white-space:nowrap;"
+    html = ""
+    for side, title, color in (("blue", "🔵 블루팀", "#2563EB"), ("red", "🔴 레드팀", "#DC2626")):
+        win = " · 승리 🏆" if plan.get("winner") == side else ""
+        rows = ""
+        for s in plan[side]:
+            p = s["player"]
+            if p is None:
+                who = f"<span style='color:#DC2626;font-weight:700;'>❌ {s['riot_id']} (미등록)</span>"
+            else:
+                label = f"{p['name']}#{p.get('tag', '')}"
+                who = f"<b>{label}</b>"
+                if s.get("matched_by") == "manual":
+                    who += (f" <span style='color:#7C3AED;font-size:0.72rem;'>"
+                            f"(수동 연결 · 게임 아이디 {s['riot_id']})</span>")
+                elif label.casefold() != s["riot_id"].casefold():
+                    who += f" <span style='color:#94A3B8;font-size:0.72rem;'>(현재 {s['riot_id']})</span>"
+            rows += (
+                f"<tr><td style='{td}'>{POSITION_KR[s['position']]}</td>"
+                f"<td style='{td}'>{who}</td>"
+                f"<td style='{td}'>{s['champion'] or '-'}</td>"
+                f"<td style='{td}text-align:center;'>{s['kills']}/{s['deaths']}/{s['assists']}</td>"
+                f"<td style='{td}text-align:right;'>{s['damage']:,}</td></tr>"
+            )
+        bans = ", ".join(plan["bans"].get(side, [])) or "-"
+        html += (
+            f"<div style='font-weight:700;color:{color};margin:0.6rem 0 0.25rem;'>{title}{win}</div>"
+            f"<div style='overflow-x:auto;border:1px solid #E2E8F0;border-radius:6px;'>"
+            f"<table style='border-collapse:collapse;width:100%;min-width:480px;'>"
+            f"<thead><tr><th style='{th}'>포지션(추정)</th><th style='{th}'>플레이어</th>"
+            f"<th style='{th}'>챔피언</th><th style='{th}text-align:center;'>K/D/A</th>"
+            f"<th style='{th}text-align:right;'>딜량</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table></div>"
+            f"<div style='font-size:0.75rem;color:#64748B;margin-top:0.2rem;'>밴: {bans}</div>"
+        )
+    return html
+
+
+def render_lcu_import(players: list, champ_list: list) -> None:
+    """관리자 전적 입력 상단: 롤 클라이언트 경기 파일 업로드 → 미리보기 → 폼 자동 채우기"""
+    ss = st.session_state
+    with st.expander("🎮 롤 클라이언트 경기 파일로 자동 입력", expanded=True):
+        st.markdown(
+            "1. **처음 한 번:** 아래 두 파일을 받아 같은 폴더에 둡니다. (PC에 Python 3 필요)\n"
+            "2. 내전이 끝나면 **롤 클라이언트에 로그인된 상태**에서 `export_custom_game.bat`을 더블클릭 → "
+            "경기 번호 선택 → 다운로드 폴더에 `custom_game_<번호>.json`이 생깁니다.\n"
+            "3. 그 파일을 아래에 올리고 내용을 확인한 뒤 **입력 폼 채우기** → 포지션 확인 → **전적 등록**"
+        )
+        d1, d2, _ = st.columns([1.3, 1.6, 3])
+        script_path = TOOLS_DIR / "lcu_export.py"
+        bat_path = TOOLS_DIR / "export_custom_game.bat"
+        if script_path.exists():
+            d1.download_button(
+                "⬇️ lcu_export.py", script_path.read_bytes(),
+                file_name="lcu_export.py", mime="text/x-python", use_container_width=True,
+            )
+        if bat_path.exists():
+            bat = bat_path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\n", "\r\n")
+            d2.download_button(
+                "⬇️ export_custom_game.bat", bat.encode("utf-8"),
+                file_name="export_custom_game.bat", mime="application/octet-stream",
+                use_container_width=True,
+            )
+
+        up = st.file_uploader(
+            "경기 파일 (custom_game_*.json)", type=["json"],
+            key=f"lcu_file_{ss.get('lcu_uploader_gen', 0)}",
+        )
+        if up is not None:
+            try:
+                data = json.loads(up.getvalue().decode("utf-8-sig"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                st.error("JSON 파일을 읽을 수 없습니다.")
+                data = None
+            if data is not None:
+                # 관리자가 직접 연결한 아이디 (부캐 등) — 아래 선택칸의 값
+                gid = data.get("gameId") if isinstance(data, dict) else None
+
+                def _map_key(rid: str) -> str:
+                    return f"lcu_map_{gid}_{rid}"
+
+                file_rids = [
+                    f"{lp.get('gameName', '')}#{lp.get('tagLine', '')}"
+                    for lp in (data.get("players", []) if isinstance(data, dict) else [])
+                ]
+                overrides = {rid: ss[_map_key(rid)] for rid in file_rids if ss.get(_map_key(rid))}
+                with st.spinner("플레이어 확인 중..."):
+                    plan = build_lcu_import_plan(data, players, get_matches_cached(), overrides)
+                if plan.get("game_id"):
+                    st.markdown(
+                        f"**{plan.get('date', '-')}** · {plan.get('duration_min', 0)}분 · "
+                        f"게임 ID `{plan['game_id']}`"
+                    )
+                if plan["blue"] or plan["red"]:
+                    st.markdown(_lcu_preview_html(plan), unsafe_allow_html=True)
+                if plan["manual_candidates"]:
+                    st.markdown("**🔗 등록되지 않은 아이디 연결**")
+                    st.caption(
+                        "등록된 플레이어가 다른 아이디(부캐 등)로 플레이한 경우, "
+                        "이번 경기에 한해 그 플레이어로 연결해 등록할 수 있습니다."
+                    )
+                    auto_labels = {
+                        f"{sl['player']['name']}#{sl['player'].get('tag', '')}"
+                        for sl in plan["blue"] + plan["red"]
+                        if sl["player"] is not None and sl["matched_by"] == "auto"
+                    }
+                    map_options = [""] + [
+                        f"{p['name']}#{p.get('tag', '')}" for p in players
+                        if f"{p['name']}#{p.get('tag', '')}" not in auto_labels
+                    ]
+                    for rid in plan["manual_candidates"]:
+                        if ss.get(_map_key(rid)) not in map_options:
+                            ss.pop(_map_key(rid), None)
+                        st.selectbox(
+                            f"게임 아이디 {rid} →", map_options, key=_map_key(rid),
+                            format_func=lambda x: x or "연결할 플레이어 선택",
+                        )
+                for e in plan["errors"]:
+                    st.error(e)
+                for w in plan["warnings"]:
+                    st.warning(w)
+                st.button(
+                    "✅ 이 내용으로 입력 폼 채우기", type="primary",
+                    disabled=bool(plan["errors"]),
+                    on_click=_apply_lcu_plan, args=(plan, champ_list),
+                    key="lcu_apply",
+                )
+
+    meta = ss.get("lcu_import_meta")
+    if meta:
+        c_info, c_cancel = st.columns([5, 1])
+        c_info.info(
+            f"🎮 롤 클라이언트 경기를 불러왔습니다: **{meta['date']}** · {meta['duration_min']}분 · "
+            f"게임 ID {meta['game_id']}  \n"
+            "포지션은 추정값입니다. 아래 내용을 확인한 뒤 **전적 등록**을 눌러주세요."
+        )
+        c_cancel.button("불러오기 취소", on_click=_reset_admin_form, use_container_width=True,
+                        key="lcu_cancel")
 
 
 # ─── UI 헬퍼 ─────────────────────────────────────────────────────
@@ -1536,6 +1921,9 @@ with tab3:
 
                 champ_list = get_champion_list()
 
+                # ── 롤 클라이언트 경기 파일로 자동 입력 ─────────────
+                render_lcu_import(admin_players, champ_list)
+
                 # 버전 키 방식: 스왑 시 새 키 세대로 위젯을 새로 만들어
                 # 브라우저 캐시 상태가 덮어쓰는 문제를 근본 해결
                 _g = st.session_state.get("_pick_gen", 0)
@@ -1548,6 +1936,11 @@ with tab3:
                         st.session_state[f"r_pos_{i}_g{_ng}"]   = st.session_state.get(f"b_pos_{i}_g{_g}",   POSITIONS[i])
                         st.session_state[f"b_champ_{i}_g{_ng}"] = st.session_state.get(f"r_champ_{i}_g{_g}", "")
                         st.session_state[f"r_champ_{i}_g{_ng}"] = st.session_state.get(f"b_champ_{i}_g{_g}", "")
+                        # KDA/딜량도 선수와 함께 이동
+                        for _s in ("k", "d", "a", "dmg"):
+                            _bv = st.session_state.get(f"bk_{_s}_{i}", 0)
+                            st.session_state[f"bk_{_s}_{i}"] = st.session_state.get(f"rk_{_s}_{i}", 0)
+                            st.session_state[f"rk_{_s}_{i}"] = _bv
                     st.session_state["_pick_gen"] = _ng
                     _g = _ng
 
@@ -1651,7 +2044,7 @@ with tab3:
                             kda_inputs[puuid] = {"kills": k, "deaths": d, "assists": a, "damage": dmg}
 
                 st.markdown("---")
-                winner = st.radio("승리팀", ["블루팀", "레드팀"], horizontal=True)
+                winner = st.radio("승리팀", ["블루팀", "레드팀"], horizontal=True, key="admin_winner")
                 winner_key = "blue" if winner == "블루팀" else "red"
 
                 if st.button("전적 등록", type="primary"):
@@ -1681,15 +2074,19 @@ with tab3:
                             if any(v > 0 for v in s.values())
                         }
 
+                        lcu_meta = st.session_state.get("lcu_import_meta")
                         with st.spinner("전적 등록 중... (GitHub 저장에 잠시 시간이 걸릴 수 있습니다)"):
                             ok = record_match_batch(
                                 blue_team, red_team, winner_key,
                                 positions, champions, bans,
                                 player_stats=final_stats if final_stats else None,
+                                match_date=lcu_meta["date"] if lcu_meta else None,
+                                extra={"lcu_game_id": lcu_meta["game_id"]} if lcu_meta else None,
                             )
 
                         if ok:
                             st.success("✅ 전적이 등록되었습니다!")
+                            st.session_state.pop("lcu_import_meta", None)
                             st.cache_data.clear()
                         else:
                             st.error("등록 중 오류가 발생했습니다.")
@@ -2319,7 +2716,7 @@ with tab4:
 
             # 닉네임을 클릭 가능한 버튼으로 만들기 위해 HTML 테이블 대신 컬럼 행으로 렌더링
             # 컬럼 비율: 순위 / 닉네임 / 티어 / 내전 MMR / 전적 / 승률 / 포지션 / 배지
-            LB_COL_RATIOS = [0.7, 2.4, 2.0, 1.1, 1.1, 0.9, 0.9, 2.6]
+            LB_COL_RATIOS = [0.7, 2.4, 2.0, 1.1, 1.1, 0.9, 0.9, 2.9]
             nth_css = "\n".join(
                 f".st-key-lb_table [data-testid='stHorizontalBlock'] > div:nth-child({idx + 1})"
                 f" {{ flex: {ratio} 1 0 !important; min-width: 0 !important; }}"
@@ -2338,21 +2735,36 @@ with tab4:
     background: transparent !important; border-radius: 0 !important;
 }}
 .st-key-lb_table [data-testid="stHorizontalBlock"] {{
-    flex-wrap: nowrap !important; min-width: 760px; gap: 0.5rem !important;
+    flex-wrap: nowrap !important; min-width: 1000px; gap: 0.5rem !important;
     align-items: center; padding: 0.3rem 0.6rem; border-bottom: 1px solid #F1F5F9;
 }}
 {nth_css}
+.st-key-lb_table [data-testid="stColumn"] {{ align-self: stretch; }}
+.st-key-lb_table [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {{
+    justify-content: center; height: 100%;
+}}
+.st-key-lb_table [data-testid="stElementContainer"] {{ margin: 0 !important; }}
+.st-key-lb_table [data-testid="stMarkdownContainer"] {{ margin-bottom: 0 !important; }}
 [class*="st-key-lb_row_even"] [data-testid="stHorizontalBlock"] {{ background: #FAFBFF; }}
 .st-key-lb_table_head [data-testid="stHorizontalBlock"] {{
     background: #F1F5F9; border-bottom: 2px solid #CBD5E1;
 }}
-.st-key-lb_table .stButton > button {{
+/* 닉네임 버튼: 버튼 모양 없이 굵은 글씨만 표시 */
+.st-key-lb_table [data-testid="stButton"] button {{
     background: transparent !important; border: none !important; box-shadow: none !important;
-    padding: 0 !important; min-height: 0 !important; justify-content: flex-start;
-    text-align: left; color: #1E293B !important; cursor: pointer;
+    padding: 0 !important; margin: 0 !important; min-height: 0 !important; height: auto !important;
+    line-height: 1.4 !important; justify-content: flex-start; text-align: left;
+    color: #1E293B !important; cursor: pointer;
 }}
-.st-key-lb_table .stButton > button p {{ font-size: 0.81rem !important; font-weight: 700; }}
-.st-key-lb_table .stButton > button:hover p {{ color: #2563EB !important; text-decoration: underline; }}
+.st-key-lb_table [data-testid="stButton"] button p {{
+    font-size: 0.81rem !important; font-weight: 700 !important; color: #1E293B !important;
+    margin: 0 !important; line-height: 1.4 !important;
+}}
+.st-key-lb_table [data-testid="stButton"] button:hover p {{ text-decoration: underline; }}
+.st-key-lb_table [data-testid="stButton"] button:focus,
+.st-key-lb_table [data-testid="stButton"] button:active {{
+    background: transparent !important; box-shadow: none !important; outline: none !important;
+}}
 </style>
 """,
                 unsafe_allow_html=True,
@@ -2375,11 +2787,15 @@ with tab4:
             with st.container(key="lb_table"):
                 with st.container(key="lb_table_head"):
                     head_style = "font-size:0.73rem;font-weight:700;color:#475569;"
-                    for col, label in zip(
+                    for col, label, align in zip(
                         st.columns(LB_COL_RATIOS),
                         ["순위", "닉네임", "티어", "내전 MMR", "전적", "승률", "포지션", "배지"],
+                        ["left", "left", "left", "right", "center", "center", "center", "left"],
                     ):
-                        col.markdown(_lb_cell(label, head_style), unsafe_allow_html=True)
+                        col.markdown(
+                            _lb_cell(label, f"{head_style}text-align:{align};"),
+                            unsafe_allow_html=True,
+                        )
 
                 for i, row in enumerate(rows):
                     medal = ["🥇", "🥈", "🥉"][i] if i < 3 else f"{i+1}위"
@@ -2404,7 +2820,7 @@ with tab4:
                             if st.button(
                                 _md_escape(row["닉네임"]),
                                 key=f"lb_open_{row['_player']['puuid']}",
-                                help="클릭하면 상세 정보 팝업이 열립니다",
+                                type="tertiary",
                             ):
                                 lb_clicked_player = row["_player"]
                         c_tier.markdown(_lb_cell(row["티어"]), unsafe_allow_html=True)
@@ -2425,7 +2841,7 @@ with tab4:
                             unsafe_allow_html=True,
                         )
                         c_badge.markdown(
-                            f"<div style='font-size:0.81rem;line-height:1.8;'>{badge_html}</div>",
+                            f"<div style='font-size:0.81rem;white-space:nowrap;'>{badge_html}</div>",
                             unsafe_allow_html=True,
                         )
 
@@ -2870,6 +3286,106 @@ with tab4:
                             _games_pair_row(rank_i, *row, icon="🏹💊")
 
         st.markdown("---")
+        # ── 미드-정글 챔피언 조합 / 플레이어 조합 승률 TOP 10 (역할 구분) ──
+        MIN_MJ_CHAMP_GAMES  = 3
+        MIN_MJ_PLAYER_GAMES = 3
+
+        mj_champ_record: dict = {}   # (미드 챔피언, 정글 챔피언) → 승/패
+        mj_player_record: dict = {}  # (미드 플레이어 키, 정글 플레이어 키) → 승/패
+        for m in lb_all_matches:
+            winner = m.get("winner", "")
+            for side in ["blue", "red"]:
+                is_win = side == winner
+                team = m.get(f"{side}_team", [])
+                mid = next((pi for pi in team if pi.get("position") == "MID"), None)
+                jng = next((pi for pi in team if pi.get("position") == "JNG"), None)
+                if not mid or not jng:
+                    continue
+                pairs = []
+                if mid.get("champion") and jng.get("champion"):
+                    pairs.append((mj_champ_record, (mid["champion"], jng["champion"])))
+                if _lb_pid(mid) and _lb_pid(jng):
+                    pairs.append((mj_player_record, (_lb_pid(mid), _lb_pid(jng))))
+                for record, key in pairs:
+                    rec = record.setdefault(key, {"win": 0, "loss": 0})
+                    if is_win:
+                        rec["win"] += 1
+                    else:
+                        rec["loss"] += 1
+
+        top_mj_champ_pairs = _pair_wr_list(mj_champ_record, MIN_MJ_CHAMP_GAMES)
+        top_mj_player_pairs = [
+            (_lb_disp(a), _lb_disp(b), *rest)
+            for a, b, *rest in _pair_wr_list(mj_player_record, MIN_MJ_PLAYER_GAMES)
+        ]
+
+        def _mj_role_tag(label: str, color: str, bg: str) -> str:
+            return (
+                f"<span style='display:inline-block;min-width:34px;text-align:center;"
+                f"font-size:0.68rem;font-weight:700;color:{color};background:{bg};"
+                f"border-radius:4px;padding:1px 5px;flex-shrink:0;'>{label}</span>"
+            )
+
+        _MJ_MID_TAG = _mj_role_tag("미드", "#6D28D9", "#EDE9FE")
+        _MJ_JNG_TAG = _mj_role_tag("정글", "#15803D", "#DCFCE7")
+
+        def _mj_champ_img(champ: str) -> str:
+            url = lb_url_map_stat.get(champ, "")
+            if url:
+                return (f"<img src='{url}' width='24' height='24' "
+                        f"style='border-radius:50%;border:1px solid #E2E8F0;flex-shrink:0;'>")
+            return ("<span style='display:inline-block;width:24px;height:24px;border-radius:50%;"
+                    "background:#F1F5F9;border:1px solid #E2E8F0;flex-shrink:0;'></span>")
+
+        def _mj_row(rank_i, mid, jng, wins, total, wr, with_img: bool):
+            medal = _MEDALS[rank_i] if rank_i < len(_MEDALS) else f"{rank_i+1}위"
+            wr_color = "#16A34A" if wr >= 0.5 else "#DC2626"
+            mid_img = _mj_champ_img(mid) if with_img else ""
+            jng_img = _mj_champ_img(jng) if with_img else ""
+            name_style = ("font-weight:700;font-size:0.85rem;color:#1E293B;"
+                          "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;")
+            st.markdown(
+                f"<div style='display:flex;align-items:center;padding:0.35rem 0;"
+                f"border-bottom:1px solid #F1F5F9;gap:6px;'>"
+                f"<span style='font-size:0.82rem;width:28px;flex-shrink:0;'>{medal}</span>"
+                f"<div style='flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;'>"
+                f"<div style='display:flex;align-items:center;gap:6px;min-width:0;'>"
+                f"{_MJ_MID_TAG}{mid_img}<span style='{name_style}'>{mid}</span></div>"
+                f"<div style='display:flex;align-items:center;gap:6px;min-width:0;'>"
+                f"{_MJ_JNG_TAG}{jng_img}<span style='{name_style}'>{jng}</span></div>"
+                f"</div>"
+                f"<span style='font-size:0.75rem;color:#94A3B8;margin-right:8px;white-space:nowrap;'>"
+                f"{wins}승 {total-wins}패</span>"
+                f"<span style='font-size:0.88rem;font-weight:700;color:{wr_color};white-space:nowrap;'>"
+                f"{wr*100:.1f}%</span>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+
+        def _mj_rank_block(items, title: str, min_games: int, with_img: bool) -> None:
+            st.markdown(f"**{title}**")
+            st.caption("미드/정글 역할을 구분해서 집계")
+            if not items:
+                st.caption(f"데이터 없음 (최소 {min_games}판 이상 필요)")
+                return
+            for rank_i, row in enumerate(items[:5]):
+                _mj_row(rank_i, *row, with_img=with_img)
+            if len(items) > 5:
+                with st.expander("6~10위 더 보기"):
+                    for rank_i, row in enumerate(items[5:], start=5):
+                        _mj_row(rank_i, *row, with_img=with_img)
+            st.caption(f"※ {min_games}판 이상 함께한 조합만 집계")
+
+        mj_col1, mj_col2 = st.columns(2)
+        with mj_col1:
+            _mj_rank_block(top_mj_champ_pairs, "⚡🌲 미드-정글 챔피언 조합 승률 TOP 10",
+                           MIN_MJ_CHAMP_GAMES, with_img=True)
+        with mj_col2:
+            _mj_rank_block(top_mj_player_pairs, "⚡🌲 미드-정글 플레이어 조합 승률 TOP 10",
+                           MIN_MJ_PLAYER_GAMES, with_img=False)
+
+        st.markdown("---")
+
         # ── 포지션별 리더보드 ─────────────────────────────────────
         st.subheader("포지션별 TOP 3")
 
@@ -3021,66 +3537,3 @@ with tab4:
         st.subheader("포지션별 승률 BOTTOM 3 챔피언")
         _render_pos_champ_rank(lowest=True)
         st.caption(f"※ {MIN_POS_GAMES}판 이상 플레이한 챔피언만 집계")
-
-        # ── 미드-정글 챔피언 조합 / 플레이어 조합 승률 TOP 10 ─────
-        st.markdown("---")
-        MIN_MJ_CHAMP_GAMES  = 3
-        MIN_MJ_PLAYER_GAMES = 3
-
-        mj_champ_record: dict = {}
-        mj_player_record: dict = {}
-        for m in lb_all_matches:
-            winner = m.get("winner", "")
-            for side in ["blue", "red"]:
-                is_win = side == winner
-                team = m.get(f"{side}_team", [])
-                mid = next((pi for pi in team if pi.get("position") == "MID"), None)
-                jng = next((pi for pi in team if pi.get("position") == "JNG"), None)
-                if not mid or not jng:
-                    continue
-                pairs = []
-                if mid.get("champion") and jng.get("champion"):
-                    pairs.append((mj_champ_record, tuple(sorted([mid["champion"], jng["champion"]]))))
-                if _lb_pid(mid) and _lb_pid(jng):
-                    pairs.append((mj_player_record, tuple(sorted([_lb_pid(mid), _lb_pid(jng)]))))
-                for record, key in pairs:
-                    rec = record.setdefault(key, {"win": 0, "loss": 0})
-                    if is_win:
-                        rec["win"] += 1
-                    else:
-                        rec["loss"] += 1
-
-        top_mj_champ_pairs = _pair_wr_list(mj_champ_record, MIN_MJ_CHAMP_GAMES)
-        top_mj_player_pairs = [
-            (_lb_disp(a), _lb_disp(b), *rest)
-            for a, b, *rest in _pair_wr_list(mj_player_record, MIN_MJ_PLAYER_GAMES)
-        ]
-
-        mj_col1, mj_col2 = st.columns(2)
-        with mj_col1:
-            st.markdown("**⚡🌲 미드-정글 챔피언 조합 승률 TOP 10**")
-            st.caption("미드/정글 역할 무관")
-            if not top_mj_champ_pairs:
-                st.caption(f"데이터 없음 (최소 {MIN_MJ_CHAMP_GAMES}판 이상 필요)")
-            else:
-                for rank_i, row in enumerate(top_mj_champ_pairs[:5]):
-                    _champ_pair_row(rank_i, *row)
-                if len(top_mj_champ_pairs) > 5:
-                    with st.expander("6~10위 더 보기"):
-                        for rank_i, row in enumerate(top_mj_champ_pairs[5:], start=5):
-                            _champ_pair_row(rank_i, *row)
-                st.caption(f"※ {MIN_MJ_CHAMP_GAMES}판 이상 함께한 조합만 집계")
-
-        with mj_col2:
-            st.markdown("**⚡🌲 미드-정글 플레이어 조합 승률 TOP 10**")
-            st.caption("미드/정글 역할 무관")
-            if not top_mj_player_pairs:
-                st.caption(f"데이터 없음 (최소 {MIN_MJ_PLAYER_GAMES}판 이상 필요)")
-            else:
-                for rank_i, row in enumerate(top_mj_player_pairs[:5]):
-                    _player_pair_row(rank_i, *row)
-                if len(top_mj_player_pairs) > 5:
-                    with st.expander("6~10위 더 보기"):
-                        for rank_i, row in enumerate(top_mj_player_pairs[5:], start=5):
-                            _player_pair_row(rank_i, *row)
-                st.caption(f"※ {MIN_MJ_PLAYER_GAMES}판 이상 함께한 조합만 집계")
