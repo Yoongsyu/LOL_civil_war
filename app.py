@@ -6,6 +6,7 @@ app.py
 
 import json
 import uuid
+from html import escape as html_escape
 import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -13,7 +14,7 @@ from pathlib import Path
 import streamlit as st
 from github import GithubException
 
-from github_utils import load_players, add_player, save_players, delete_player
+from github_utils import load_players, add_player, save_players, delete_player, DATA_FILE_PATH
 from riot_api import (
     fetch_player_data,
     tier_label,
@@ -335,11 +336,71 @@ def save_matches(matches: list, commit_msg: str = "update: matches data") -> boo
         return False
 
 
+def save_players_and_matches(players: list, matches: list, commit_msg: str) -> bool:
+    """플레이어 전적(players.json)과 경기 기록(matches.json)을 GitHub 커밋 하나로 함께 저장.
+    두 파일을 따로 커밋하면 중간에 실패했을 때 한쪽만 저장될 수 있으므로,
+    Git Data API로 두 파일을 한 커밋에 담아 브랜치를 한 번에 옮긴다.
+    실패하면 아무 파일도 바뀌지 않는다."""
+    from github import InputGitTreeElement
+    files = {
+        DATA_FILE_PATH: json.dumps({"players": players}, ensure_ascii=False, indent=2),
+        MATCHES_FILE: json.dumps({"matches": sort_matches_by_date(matches)}, ensure_ascii=False, indent=2),
+    }
+    try:
+        repo = _get_repo()
+        branch = repo.default_branch
+        elements = [
+            InputGitTreeElement(path, "100644", "blob", sha=repo.create_git_blob(content, "utf-8").sha)
+            for path, content in files.items()
+        ]
+        last_err = None
+        for _ in range(3):
+            try:
+                ref = repo.get_git_ref(f"heads/{branch}")
+                base = repo.get_git_commit(ref.object.sha)
+                tree = repo.create_git_tree(elements, base.tree)
+                commit = repo.create_git_commit(commit_msg, tree, [base])
+                ref.edit(commit.sha)  # fast-forward가 아니면 실패 → 브랜치가 그새 움직인 것이므로 다시 시도
+                return True
+            except GithubException as e:
+                if e.status not in (409, 422):
+                    raise
+                last_err = e
+                time.sleep(1)
+        raise last_err
+    except Exception as e:
+        st.error(f"전적 저장 오류: {str(e)} (아무것도 저장되지 않았습니다. 다시 시도해 주세요.)")
+        return False
+
+
+def find_recent_same_match(matches: list, blue_ids, red_ids, winner: str,
+                           within_min: int = 30) -> dict | None:
+    """같은 10명이 같은 팀 구성으로 같은 쪽이 이긴 경기가 최근 within_min분 안에 등록됐는지 확인.
+    (같은 경기를 실수로 두 번 등록하는 것 방지용. 등록 시각이 없는 예전 경기는 경기 시각 기준)"""
+    kst = timezone(timedelta(hours=9))
+    now = datetime.now(kst)
+    teams = {frozenset(blue_ids), frozenset(red_ids)}
+    win_ids = frozenset(blue_ids if winner == "blue" else red_ids)
+    for m in matches:
+        try:
+            t = datetime.strptime(m.get("registered_at") or m.get("date", ""), "%Y-%m-%d %H:%M").replace(tzinfo=kst)
+        except ValueError:
+            continue
+        if not timedelta(minutes=-1) <= now - t <= timedelta(minutes=within_min):
+            continue
+        mb = frozenset(pi.get("puuid") for pi in m.get("blue_team", []))
+        mr = frozenset(pi.get("puuid") for pi in m.get("red_team", []))
+        if {mb, mr} == teams and (mb if m.get("winner") == "blue" else mr) == win_ids:
+            return m
+    return None
+
+
 def record_match_batch(blue_team, red_team, winner, positions,
                        champions=None, bans=None, player_stats=None,
-                       match_date=None, extra=None) -> bool:
+                       match_date=None, extra=None, match_id=None) -> str:
     """
-    모든 플레이어 stats 일괄 업데이트 + matches.json 저장 (총 2회 GitHub 커밋)
+    모든 플레이어 stats 일괄 업데이트 + matches.json 저장 (GitHub 커밋 1회로 함께 저장)
+    반환: "ok" | "duplicate"(같은 match_id 경기가 이미 저장됨) | "error"
     positions: {puuid: position_str}
     champions: {puuid: champion_name}  (optional)
     bans: {"blue": [champ,...], "red": [champ,...]}  (optional)
@@ -347,6 +408,8 @@ def record_match_batch(blue_team, red_team, winner, positions,
     winner: "blue" or "red"
     match_date: "YYYY-MM-DD HH:MM" 실제 경기 시각 (optional, 없으면 등록 시각)
     extra: 경기 기록에 함께 저장할 추가 정보 (optional, 예: {"lcu_game_id": 123})
+    match_id: 입력 폼마다 미리 정해 둔 경기 ID (optional). 버튼이 두 번 눌려도
+              같은 ID 경기가 이미 있으면 저장하지 않는다.
     """
     if champions is None:
         champions = {}
@@ -354,13 +417,20 @@ def record_match_batch(blue_team, red_team, winner, positions,
         bans = {"blue": [], "red": []}
     if player_stats is None:
         player_stats = {}
+    matches = load_matches()
+    if match_id and any(m.get("id") == match_id for m in matches):
+        return "duplicate"
     players = load_players()
+    if not players:
+        return "error"
     player_map = {p["puuid"]: p for p in players}
 
-    match_id = str(uuid.uuid4())[:8]
+    match_id = match_id or str(uuid.uuid4())[:8]
+    now_str = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
     match_record = {
         "id": match_id,
-        "date": match_date or datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M"),
+        "date": match_date or now_str,
+        "registered_at": now_str,
         "blue_team": [],
         "red_team": [],
         "winner": winner,
@@ -430,18 +500,14 @@ def record_match_batch(blue_team, red_team, winner, positions,
     if extra:
         match_record.update({k: v for k, v in extra.items() if k not in match_record})
 
-    ok1 = save_players(list(player_map.values()), commit_message=f"update: match {match_id}")
-    matches = load_matches()
     matches.insert(0, match_record)
-    ok2 = save_matches(matches, commit_msg=f"feat: add match {match_id}")
-    return ok1 and ok2
+    ok = save_players_and_matches(list(player_map.values()), matches,
+                                  commit_msg=f"feat: add match {match_id}")
+    return "ok" if ok else "error"
 
 
-def revert_match(match: dict) -> bool:
-    """경기 삭제 시 해당 경기의 stats를 전원에서 차감 후 저장"""
-    players = load_players()
-    player_map = {p["puuid"]: p for p in players}
-
+def _revert_match_stats(player_map: dict, match: dict) -> None:
+    """경기 하나의 전적·MMR 변동을 플레이어 데이터에서 차감 (메모리에서만, 저장은 호출한 쪽에서)"""
     for side, team in [("blue", match["blue_team"]), ("red", match["red_team"])]:
         is_win = side == match["winner"]
         for pi in team:
@@ -480,20 +546,26 @@ def revert_match(match: dict) -> bool:
             p["inhouse_delta"] -= elo_delta
             p["mmr"] = max(0, solo_mmr + p["inhouse_delta"])
 
-    return save_players(
-        list(player_map.values()),
-        commit_message=f"revert: match {match['id']}",
-    )
+
+def delete_match(match: dict) -> bool:
+    """경기 삭제: 전적 차감과 경기 기록 삭제를 커밋 하나로 함께 저장"""
+    players = load_players()
+    if not players:
+        return False
+    player_map = {p["puuid"]: p for p in players}
+    _revert_match_stats(player_map, match)
+    matches = [m for m in load_matches() if m.get("id") != match["id"]]
+    return save_players_and_matches(list(player_map.values()), matches,
+                                    commit_msg=f"delete: match {match['id']}")
 
 
 def update_match(old_match: dict, new_match: dict) -> bool:
-    """경기 수정: 기존 stats 원복 후 새 데이터로 재적용"""
-    if not revert_match(old_match):
-        return False
-
-    # revert 후 최신 플레이어 데이터 로드
+    """경기 수정: 기존 stats 원복 후 새 데이터로 재적용 (커밋 하나로 함께 저장)"""
     players = load_players()
+    if not players:
+        return False
     player_map = {p["puuid"]: p for p in players}
+    _revert_match_stats(player_map, old_match)
 
     winner = new_match["winner"]
 
@@ -545,12 +617,67 @@ def update_match(old_match: dict, new_match: dict) -> bool:
             p["mmr"] = max(0, solo_mmr + p["inhouse_delta"])
             pi["mmr_delta"] = elo_delta
 
-    ok1 = save_players(list(player_map.values()),
-                       commit_message=f"update: edit match {new_match['id']}")
     all_matches = load_matches()
     updated = [new_match if m["id"] == new_match["id"] else m for m in all_matches]
-    ok2 = save_matches(updated, commit_msg=f"update: edit match {new_match['id']}")
-    return ok1 and ok2
+    return save_players_and_matches(list(player_map.values()), updated,
+                                    commit_msg=f"update: edit match {new_match['id']}")
+
+
+def _norm_inhouse_stats(stats: dict) -> dict:
+    """비교용: 0인 값과 빈 항목을 뺀 전적 통계"""
+    return {
+        "win": stats.get("win", 0),
+        "loss": stats.get("loss", 0),
+        "positions": {k: v for k, v in stats.get("positions", {}).items() if v},
+        "position_wins": {k: v for k, v in stats.get("position_wins", {}).items() if v},
+        "position_champions": {
+            pos: {c: n for c, n in champs.items() if n}
+            for pos, champs in stats.get("position_champions", {}).items()
+            if any(champs.values())
+        },
+    }
+
+
+def rebuild_inhouse_stats(players: list, matches: list) -> tuple[list, list]:
+    """경기 기록(matches)만으로 모든 플레이어의 승패·포지션별 판수/승수·포지션별 챔피언을 다시 계산.
+    반환: (새 플레이어 목록, 바뀌는 플레이어 [(플레이어, 기존 통계, 새 통계)]). MMR은 건드리지 않는다."""
+    import copy
+    rebuilt: dict[str, dict] = {}
+    for m in matches:
+        for side in ("blue", "red"):
+            is_win = side == m.get("winner")
+            for pi in m.get(f"{side}_team", []):
+                st_ = rebuilt.setdefault(pi.get("puuid"), {
+                    "win": 0, "loss": 0,
+                    "positions": {x: 0 for x in POSITIONS},
+                    "position_wins": {x: 0 for x in POSITIONS},
+                    "position_champions": {},
+                })
+                pos = pi.get("position", "TOP")
+                st_["positions"][pos] = st_["positions"].get(pos, 0) + 1
+                if is_win:
+                    st_["win"] += 1
+                    st_["position_wins"][pos] = st_["position_wins"].get(pos, 0) + 1
+                else:
+                    st_["loss"] += 1
+                if pi.get("champion"):
+                    pc = st_["position_champions"].setdefault(pos, {})
+                    pc[pi["champion"]] = pc.get(pi["champion"], 0) + 1
+    new_players, changes = [], []
+    for p in players:
+        np_ = copy.deepcopy(p)
+        old = p.get("inhouse_stats", {})
+        new = rebuilt.get(p.get("puuid"), {
+            "win": 0, "loss": 0,
+            "positions": {x: 0 for x in POSITIONS},
+            "position_wins": {x: 0 for x in POSITIONS},
+            "position_champions": {},
+        })
+        if _norm_inhouse_stats(old) != _norm_inhouse_stats(new):
+            np_["inhouse_stats"] = new
+            changes.append((p, old, new))
+        new_players.append(np_)
+    return new_players, changes
 
 
 def recalculate_all_elo() -> bool:
@@ -1187,9 +1314,10 @@ def with_inhouse_only_mmr(players: list) -> list:
     return result
 
 
-def show_player_detail(player: dict, key_suffix: str = ""):
+def show_player_detail(player: dict, key_suffix: str = "", show_summary: bool = True):
     """플레이어 상세 정보 렌더링 (포지션별 / 챔피언별 탭)
     key_suffix: 같은 플레이어 상세를 한 화면에 여러 번 그릴 때 위젯 키 충돌 방지용
+    show_summary: 맨 위 요약 한 줄(티어·MMR·승률) 표시 여부
     """
     import pandas as pd
 
@@ -1206,14 +1334,15 @@ def show_player_detail(player: dict, key_suffix: str = ""):
     badge = tier_badge_html(player["solo_tier"], player.get("solo_rank", ""), player.get("solo_lp", 0))
 
     # 요약 한 줄
-    st.markdown(
-        f"{badge}&ensp;"
-        f"솔랭 MMR **{solo_mmr:,}**&ensp;|&ensp;"
-        f"내전 MMR **{final_mmr:,}**{adj_str}&ensp;|&ensp;"
-        f"승률 **{wr}** ({win}승 {loss}패 {total}판)&ensp;|&ensp;"
-        f"모스트 **{POSITION_KR.get(most, most)}**",
-        unsafe_allow_html=True,
-    )
+    if show_summary:
+        st.markdown(
+            f"{badge}&ensp;"
+            f"솔랭 MMR **{solo_mmr:,}**&ensp;|&ensp;"
+            f"내전 MMR **{final_mmr:,}**{adj_str}&ensp;|&ensp;"
+            f"승률 **{wr}** ({win}승 {loss}패 {total}판)&ensp;|&ensp;"
+            f"모스트 **{POSITION_KR.get(most, most)}**",
+            unsafe_allow_html=True,
+        )
 
     if total == 0:
         return
@@ -1382,19 +1511,22 @@ def render_player_ext_stats(player: dict) -> None:
          f"🐉 {obj_avg('dragons')} · 👑 {obj_avg('barons')} · 🗼 {obj_avg('towers')}",
          f"공허 유충 {obj_avg('voidgrubs')} · 억제기 {obj_avg('inhibitors')}"),
     ]
+    st.markdown(stat_cards_html(cards), unsafe_allow_html=True)
+    st.caption(f"※ 롤 클라이언트 경기 파일로 등록한 {n}경기 기준 평균입니다.")
+
+
+def stat_cards_html(cards: list) -> str:
+    """요약 카드 격자 HTML. cards: [(제목, 값, 보조 설명[, 값 색상])]"""
     card_html = "".join(
         f"<div style='border:1px solid #E2E8F0;border-radius:8px;background:#FFFFFF;padding:0.5rem 0.7rem;'>"
-        f"<div style='font-size:0.7rem;color:#64748B;'>{label}</div>"
-        f"<div style='font-size:1.05rem;font-weight:700;color:#1E293B;white-space:nowrap;'>{value}</div>"
-        f"<div style='font-size:0.7rem;color:#94A3B8;min-height:1em;'>{sub}</div></div>"
-        for label, value, sub in cards
+        f"<div style='font-size:0.7rem;color:#64748B;'>{c[0]}</div>"
+        f"<div style='font-size:1.05rem;font-weight:700;color:{c[3] if len(c) > 3 else '#1E293B'};"
+        f"white-space:nowrap;'>{c[1]}</div>"
+        f"<div style='font-size:0.7rem;color:#94A3B8;min-height:1em;'>{c[2]}</div></div>"
+        for c in cards
     )
-    st.markdown(
-        f"<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:0.5rem;'>"
-        f"{card_html}</div>",
-        unsafe_allow_html=True,
-    )
-    st.caption(f"※ 롤 클라이언트 경기 파일로 등록한 {n}경기 기준 평균입니다.")
+    return (f"<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:0.5rem;'>"
+            f"{card_html}</div>")
 
 
 @st.dialog("플레이어 상세 정보", width="large")
@@ -1709,11 +1841,317 @@ def show_match_scoreboard(match: dict, highlight_puuid: str = "") -> None:
 
 
 # ══════════════════════════════════════════════════════════════════
+# 나의 통계
+# ══════════════════════════════════════════════════════════════════
+MY_MIN_DUO_GAMES = 3    # 듀오(같은 팀) 승률 순위에 넣을 최소 판수
+MY_MIN_OPP_GAMES = 3    # 상대 전적 순위에 넣을 최소 판수
+MY_MIN_LANE_GAMES = 3   # 맞라인 상대 순위에 넣을 최소 판수
+MY_RECENT_GAMES = 10    # 최근 경기 흐름에 보여줄 경기 수
+MY_RANK_LIMIT = 5       # 각 순위에 보여줄 인원
+_MY_MEDALS = ["🥇", "🥈", "🥉", "4위", "5위"]
+
+
+def build_name_by_puuid(matches: list, players: list) -> dict[str, str]:
+    """PUUID → 표시할 닉네임.
+    등록된 플레이어는 현재 닉네임, 삭제된 플레이어는 경기 기록에 남은 가장 최근 닉네임."""
+    names: dict[str, str] = {}
+    for m in reversed(matches):  # 오래된 경기 → 최신 경기 순 (최신 이름이 남도록)
+        for side in ("blue", "red"):
+            for pi in m.get(f"{side}_team", []):
+                if pi.get("puuid") and pi.get("name"):
+                    names[pi["puuid"]] = pi["name"]
+    for p in players:  # 등록된 플레이어는 현재 닉네임 우선
+        if p.get("puuid"):
+            names[p["puuid"]] = p["name"]
+    return names
+
+
+def _match_pid(pi: dict) -> str:
+    """경기 참가자 식별키 (PUUID 우선, 없으면 이름)"""
+    return pi.get("puuid") or pi.get("name", "")
+
+
+def compute_my_stats(puuid: str, matches: list) -> dict:
+    """한 플레이어 기준 경기 통계. matches는 최신 경기가 앞에 오도록 정렬돼 있어야 한다.
+    duo / opp / lane 값은 {상대 식별키: [승, 패]} (승패는 이 플레이어 기준)."""
+    games: list[dict] = []
+    duo: dict[str, list] = {}
+    opp: dict[str, list] = {}
+    lane: dict[str, list] = {}
+    side_rec = {"blue": [0, 0], "red": [0, 0]}
+    pos_cnt: dict[str, int] = {}
+    champ_cnt: dict[str, int] = {}
+
+    def add(rec: dict, pid: str, win: bool) -> None:
+        rec.setdefault(pid, [0, 0])[0 if win else 1] += 1
+
+    for m in matches:
+        me, my_side = None, None
+        for side in ("blue", "red"):
+            me = next((pi for pi in m.get(f"{side}_team", []) if pi.get("puuid") == puuid), None)
+            if me:
+                my_side = side
+                break
+        if not me:
+            continue
+        win = m.get("winner") == my_side
+        enemy_side = "red" if my_side == "blue" else "blue"
+        my_pos = me.get("position", "")
+        games.append({"match": m, "entry": me, "win": win})
+        add(side_rec, my_side, win)
+        if my_pos:
+            pos_cnt[my_pos] = pos_cnt.get(my_pos, 0) + 1
+        if me.get("champion"):
+            champ_cnt[me["champion"]] = champ_cnt.get(me["champion"], 0) + 1
+        for pi in m.get(f"{my_side}_team", []):
+            pid = _match_pid(pi)
+            if pid and pid != puuid:
+                add(duo, pid, win)
+        for pi in m.get(f"{enemy_side}_team", []):
+            pid = _match_pid(pi)
+            if not pid:
+                continue
+            add(opp, pid, win)
+            if my_pos and pi.get("position") == my_pos:
+                add(lane, pid, win)
+
+    results = [g["win"] for g in games]  # 최신 경기 우선
+    cur = 0
+    for r in results:
+        if r != results[0]:
+            break
+        cur += 1
+    max_win = max_loss = run = 0
+    prev = None
+    for r in results:
+        run = run + 1 if r == prev else 1
+        prev = r
+        if r:
+            max_win = max(max_win, run)
+        else:
+            max_loss = max(max_loss, run)
+    wins = sum(results)
+    return {
+        "games": games,
+        "wins": wins,
+        "losses": len(results) - wins,
+        "streak": cur,
+        "streak_win": results[0] if results else None,
+        "max_win_streak": max_win,
+        "max_loss_streak": max_loss,
+        "side": side_rec,
+        "positions": pos_cnt,
+        "champions": champ_cnt,
+        "duo": duo,
+        "opp": opp,
+        "lane": lane,
+    }
+
+
+def rank_records(rec: dict, min_games: int, lowest: bool = False,
+                 exclude=(), limit: int = MY_RANK_LIMIT) -> list:
+    """{식별키: [승, 패]} → [(식별키, 승, 판수, 승률)]
+    최소 판수 이상만, 승률 높은 순(lowest면 낮은 순). 승률이 같으면 판수 많은 순."""
+    rows = [(pid, w, w + l, w / (w + l)) for pid, (w, l) in rec.items()
+            if w + l >= min_games and pid not in exclude]
+    rows.sort(key=lambda r: (r[3] if lowest else -r[3], -r[2]))
+    return rows[:limit]
+
+
+def _my_rank_block(title: str, desc: str, rows: list, names: dict, empty_text: str,
+                   header: tuple = ("플레이어", "전적", "승률"), medals: bool = True) -> None:
+    """나의 통계 순위 목록 (순위 · 닉네임 · 승패 · 승률)
+    desc: 제목 아래 한 줄 설명 (무엇을 기준으로 줄 세웠는지)
+    header: 열 제목 (닉네임, 전적, 승률) — 누구 기준 전적인지 드러나게"""
+    st.markdown(f"**{title}**")
+    st.caption(desc)
+    if not rows:
+        st.caption(empty_text)
+        return
+    head_style = "font-size:0.7rem;color:#94A3B8;white-space:nowrap;"
+    body = (
+        f"<div style='display:flex;align-items:center;padding:0 0 0.2rem;"
+        f"border-bottom:1px solid #E2E8F0;gap:6px;'>"
+        f"<span style='width:28px;flex-shrink:0;'></span>"
+        f"<span style='flex:1;{head_style}'>{header[0]}</span>"
+        f"<span style='{head_style}margin-right:8px;'>{header[1]}</span>"
+        f"<span style='{head_style}min-width:48px;text-align:right;'>{header[2]}</span>"
+        f"</div>"
+    )
+    for i, (pid, w, t, wr) in enumerate(rows):
+        label = _MY_MEDALS[i] if medals and i < len(_MY_MEDALS) else f"{i + 1}위"
+        wr_color = "#16A34A" if wr >= 0.5 else "#DC2626"
+        body += (
+            f"<div style='display:flex;align-items:center;padding:0.3rem 0;"
+            f"border-bottom:1px solid #F1F5F9;gap:6px;'>"
+            f"<span style='font-size:0.82rem;width:28px;flex-shrink:0;'>{label}</span>"
+            f"<span style='flex:1;min-width:0;font-weight:700;font-size:0.88rem;color:#1E293B;"
+            f"white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
+            f"{html_escape(names.get(pid, pid))}</span>"
+            f"<span style='font-size:0.75rem;color:#94A3B8;margin-right:8px;white-space:nowrap;'>"
+            f"{w}승 {t - w}패</span>"
+            f"<span style='font-size:0.88rem;font-weight:700;color:{wr_color};white-space:nowrap;"
+            f"min-width:48px;text-align:right;'>{wr * 100:.1f}%</span>"
+            f"</div>"
+        )
+    st.markdown(f"<div>{body}</div>", unsafe_allow_html=True)
+
+
+def _my_recent_html(games: list, url_map: dict) -> str:
+    """최근 경기 흐름: 챔피언 아이콘 + 승/패 + K/D/A (왼쪽이 가장 최근 경기)"""
+    chips = ""
+    for g in games:
+        e, m = g["entry"], g["match"]
+        color = "#16A34A" if g["win"] else "#DC2626"
+        champ = e.get("champion", "")
+        url = url_map.get(champ, "")
+        icon = (f"background:url({url}) center/cover no-repeat;" if url else "background:#F1F5F9;")
+        s = e.get("stats", {})
+        kda = f"{s.get('kills', 0)}/{s.get('deaths', 0)}/{s.get('assists', 0)}" if s else "-"
+        tip = html_escape(
+            f"{m.get('date', '')} · {POSITION_KR.get(e.get('position', ''), '')} · {champ} · {kda}",
+            quote=True,
+        )
+        chips += (
+            f"<div title='{tip}' style='display:flex;flex-direction:column;align-items:center;"
+            f"gap:2px;width:52px;'>"
+            f"<div style='width:36px;height:36px;border-radius:50%;border:3px solid {color};{icon}'></div>"
+            f"<span style='font-size:0.72rem;font-weight:800;color:{color};'>"
+            f"{'승' if g['win'] else '패'}</span>"
+            f"<span style='font-size:0.66rem;color:#64748B;white-space:nowrap;'>{kda}</span>"
+            f"</div>"
+        )
+    return f"<div style='display:flex;flex-wrap:wrap;gap:4px 2px;'>{chips}</div>"
+
+
+def render_my_stats(player: dict, matches: list, players: list) -> None:
+    """나의 통계 탭 본문"""
+    puuid = player["puuid"]
+    s = compute_my_stats(puuid, matches)
+    names = build_name_by_puuid(matches, players)
+
+    solo_mmr = player.get("solo_mmr", player.get("mmr", 0))
+    final_mmr = player.get("mmr", solo_mmr)
+    badge = tier_badge_html(player.get("solo_tier", "UNRANKED"), player.get("solo_rank", ""),
+                            player.get("solo_lp", 0))
+    st.markdown(
+        f"<div style='display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0.4rem 0 0.6rem;'>"
+        f"<span style='font-size:1.3rem;font-weight:800;color:#1E293B;'>{html_escape(player['name'])}"
+        f"<span style='color:#94A3B8;font-weight:500;'>#{html_escape(player.get('tag', ''))}</span></span>"
+        f"{badge}</div>",
+        unsafe_allow_html=True,
+    )
+
+    total = s["wins"] + s["losses"]
+    if total == 0:
+        st.info("아직 내전 경기 기록이 없습니다.")
+        return
+
+    def pct(w: int, t: int) -> str:
+        return f"{w / t * 100:.0f}%" if t else "-"
+
+    win_color, loss_color = "#16A34A", "#DC2626"
+    recent = s["games"][:MY_RECENT_GAMES]
+    r_w = sum(1 for g in recent if g["win"])
+    (b_w, b_l), (r_side_w, r_side_l) = s["side"]["blue"], s["side"]["red"]
+    most_pos = max(s["positions"], key=s["positions"].get) if s["positions"] else ""
+    most_champ = max(s["champions"], key=s["champions"].get) if s["champions"] else ""
+    adj = final_mmr - solo_mmr
+    cards = [
+        ("승률", f"{s['wins'] / total * 100:.1f}%", f"{s['wins']}승 {s['losses']}패 · {total}경기",
+         win_color if s["wins"] * 2 >= total else loss_color),
+        (f"최근 {len(recent)}경기", f"{r_w}승 {len(recent) - r_w}패", f"승률 {pct(r_w, len(recent))}"),
+        ("현재 연속 기록", f"{s['streak']}{'연승' if s['streak_win'] else '연패'}",
+         f"최다 연승 {s['max_win_streak']} · 최다 연패 {s['max_loss_streak']}",
+         win_color if s["streak_win"] else loss_color),
+        ("진영별 승률", f"블루 {pct(b_w, b_w + b_l)} · 레드 {pct(r_side_w, r_side_w + r_side_l)}",
+         f"블루 {b_w + b_l}판 · 레드 {r_side_w + r_side_l}판"),
+        ("모스트 포지션", POSITION_KR.get(most_pos, most_pos or "-"),
+         f"{s['positions'].get(most_pos, 0)}판 ({pct(s['positions'].get(most_pos, 0), total)})"),
+        ("모스트 챔피언", html_escape(most_champ) or "-", f"{s['champions'].get(most_champ, 0)}판"),
+        ("내전 MMR", f"{final_mmr:,}", f"솔랭 {solo_mmr:,} · 내전 변동 {adj:+,}"),
+    ]
+    st.markdown(stat_cards_html(cards), unsafe_allow_html=True)
+
+    st.markdown(f"<div style='margin-top:0.9rem;font-weight:700;'>최근 {len(recent)}경기 흐름 "
+                f"<span style='font-size:0.75rem;color:#94A3B8;font-weight:400;'>"
+                f"(왼쪽이 가장 최근 · 아이콘에 마우스를 올리면 경기 정보)</span></div>",
+                unsafe_allow_html=True)
+    st.markdown(_my_recent_html(recent, get_champion_url_map()), unsafe_allow_html=True)
+
+    # ── 듀오 (같은 팀) ─────────────────────────────────────────
+    st.markdown("---")
+    st.subheader("🤝 나와 함께한 듀오")
+    duo_best = rank_records(s["duo"], MY_MIN_DUO_GAMES)
+    duo_worst = rank_records(s["duo"], MY_MIN_DUO_GAMES, lowest=True,
+                             exclude={r[0] for r in duo_best})
+    duo_most = sorted(
+        [(pid, w, w + l, w / (w + l)) for pid, (w, l) in s["duo"].items()],
+        key=lambda r: (-r[2], -r[3]),
+    )[:MY_RANK_LIMIT]
+    short = f"{MY_MIN_DUO_GAMES}판 이상 함께한 플레이어가 부족합니다."
+    duo_head = ("같은 팀 플레이어", "함께한 전적", "승률")
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        _my_rank_block("😊 함께하면 잘 이기는 듀오", "같은 팀일 때 우리 팀 승률이 높은 순",
+                       duo_best, names, short, duo_head)
+    with c2:
+        _my_rank_block("😢 함께하면 자주 지는 듀오", "같은 팀일 때 우리 팀 승률이 낮은 순",
+                       duo_worst, names, short, duo_head, medals=False)
+    with c3:
+        _my_rank_block("🎮 가장 많이 함께한 플레이어", "같은 팀으로 함께한 판수가 많은 순",
+                       duo_most, names, "데이터 없음", duo_head)
+    st.caption(f"※ 같은 팀으로 {MY_MIN_DUO_GAMES}판 이상 함께한 플레이어만 승률 순위에 들어가요.")
+
+    # ── 상대 전적 (상대 팀) ────────────────────────────────────
+    st.markdown("---")
+    st.subheader("⚔️ 상대 전적")
+    opp_best = rank_records(s["opp"], MY_MIN_OPP_GAMES)
+    opp_worst = rank_records(s["opp"], MY_MIN_OPP_GAMES, lowest=True,
+                             exclude={r[0] for r in opp_best})
+    short = f"{MY_MIN_OPP_GAMES}판 이상 상대한 플레이어가 부족합니다."
+    vs_head = ("상대 플레이어", "내 전적", "내 승률")
+    c1, c2 = st.columns(2)
+    with c1:
+        _my_rank_block("😎 내가 잘 이기는 상대", "이 플레이어가 상대 팀일 때 내가 이긴 비율이 높은 순",
+                       opp_best, names, short, vs_head)
+    with c2:
+        _my_rank_block("😈 나를 잘 이기는 상대 (천적)", "이 플레이어가 상대 팀일 때 내가 진 비율이 높은 순",
+                       opp_worst, names, short, vs_head, medals=False)
+    st.caption(f"※ 상대 팀으로 {MY_MIN_OPP_GAMES}판 이상 만난 플레이어만 집계해요. "
+               "전적·승률은 모두 내 기준이에요. (예: 3승 1패 = 그 플레이어와 상대로 만나 내가 3번 이기고 1번 졌어요)")
+
+    # ── 맞라인 상대 전적 ───────────────────────────────────────
+    st.markdown("---")
+    st.subheader("🎯 맞라인 상대 전적")
+    lane_best = rank_records(s["lane"], MY_MIN_LANE_GAMES)
+    lane_worst = rank_records(s["lane"], MY_MIN_LANE_GAMES, lowest=True,
+                              exclude={r[0] for r in lane_best})
+    short = f"{MY_MIN_LANE_GAMES}판 이상 맞라인으로 만난 플레이어가 부족합니다."
+    lane_head = ("맞라인 상대", "내 전적", "내 승률")
+    c1, c2 = st.columns(2)
+    with c1:
+        _my_rank_block("😎 맞라인에서 내가 잘 이기는 상대", "같은 포지션으로 맞붙었을 때 내 승률이 높은 순",
+                       lane_best, names, short, lane_head)
+    with c2:
+        _my_rank_block("😈 맞라인에서 나를 잘 이기는 상대 (맞라인 천적)",
+                       "같은 포지션으로 맞붙었을 때 내 승률이 낮은 순",
+                       lane_worst, names, short, lane_head, medals=False)
+    st.caption(f"※ 같은 포지션으로 {MY_MIN_LANE_GAMES}판 이상 맞붙은 상대만 집계해요. "
+               "전적·승률은 내 기준이고, 라인전이 아니라 그 경기의 최종 승패로 계산해요.")
+
+    # ── 기존 상세 정보 ─────────────────────────────────────────
+    st.markdown("---")
+    st.subheader("📋 포지션 · 챔피언 · 세부 지표")
+    show_player_detail(player, key_suffix="_my", show_summary=False)
+
+
+# ══════════════════════════════════════════════════════════════════
 # 메인 앱
 # ══════════════════════════════════════════════════════════════════
 
-tab1, tab4, tab5, tab2, tab3 = st.tabs([
-    "🏠 플레이어 & 팀 구성", "🏆 리더보드", "📊 전적 조회", "➕ 플레이어 등록", "🔧 관리자"
+tab1, tab4, tab_my, tab5, tab2, tab3 = st.tabs([
+    "🏠 플레이어 & 팀 구성", "🏆 리더보드", "🙋 나의 통계", "📊 전적 조회", "➕ 플레이어 등록", "🔧 관리자"
 ])
 
 
@@ -1982,6 +2420,33 @@ with tab1:
                 st.session_state.team_result = (
                     mode, new_result, saved_players, saved_tol, saved_mode_key, saved_fix)
                 st.rerun()
+
+
+# ══════════════════════════════════════════════════════════════════
+# TAB: 나의 통계
+# ══════════════════════════════════════════════════════════════════
+with tab_my:
+    st.subheader("나의 통계")
+    my_players = get_players_cached()
+    if not my_players:
+        st.info("등록된 플레이어가 없습니다.")
+    else:
+        my_player_map = {p["puuid"]: p for p in my_players if p.get("puuid")}
+        my_options = sorted(my_player_map, key=lambda pid: my_player_map[pid]["name"].casefold())
+        sel_col, _ = st.columns([2, 3])
+        with sel_col:
+            my_sel = st.selectbox(
+                "플레이어 선택",
+                my_options,
+                index=None,
+                format_func=lambda pid: f"{my_player_map[pid]['name']}#{my_player_map[pid].get('tag', '')}",
+                placeholder="닉네임을 선택하거나 입력하세요",
+                key="my_stats_player",
+            )
+        if my_sel is None:
+            st.caption("플레이어를 선택하면 그 플레이어의 통계만 모아서 보여줍니다.")
+        else:
+            render_my_stats(my_player_map[my_sel], get_matches_cached(), my_players)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -2296,10 +2761,35 @@ with tab3:
                 winner = st.radio("승리팀", ["블루팀", "레드팀"], horizontal=True, key="admin_winner")
                 winner_key = "blue" if winner == "블루팀" else "red"
 
+                # ── 같은 경기 중복 등록 방지 ──
+                # 1) 입력 폼마다 경기 ID를 미리 정해 둠 → 버튼이 두 번 눌려도 같은 ID는 한 번만 저장
+                if "admin_submit_id" not in st.session_state:
+                    st.session_state.admin_submit_id = str(uuid.uuid4())[:8]
+                # 2) 같은 10명·같은 팀 구성·같은 승리팀 경기가 최근 30분 안에 등록됐으면 확인 받기
+                dup_match = None
+                if len(set(blue_picks + red_picks)) == 10:
+                    dup_match = find_recent_same_match(
+                        get_matches_cached(),
+                        [label_to_player[l]["puuid"] for l in blue_picks],
+                        [label_to_player[l]["puuid"] for l in red_picks],
+                        winner_key,
+                    )
+                dup_confirmed = True
+                if dup_match:
+                    st.warning(
+                        f"⚠️ 같은 10명·같은 팀 구성·같은 승리팀 경기가 방금 전에 등록돼 있어요 "
+                        f"({dup_match.get('registered_at') or dup_match.get('date')} 등록 · ID {dup_match['id']}). "
+                        "같은 경기를 두 번 등록하는 건 아닌지 '📋 경기 기록' 탭에서 확인해 주세요."
+                    )
+                    dup_confirmed = st.checkbox("다른 경기가 맞아요. 그래도 등록할게요",
+                                                key=f"dup_ok_{dup_match['id']}")
+
                 if st.button("전적 등록", type="primary"):
                     all_picks = blue_picks + red_picks
                     if len(set(all_picks)) < 10:
                         st.error("10명이 모두 달라야 합니다. 중복 선택을 확인해주세요.")
+                    elif not dup_confirmed:
+                        st.error("방금 등록한 경기와 같은 구성이에요. 다른 경기가 맞다면 위 확인란을 체크한 뒤 다시 눌러 주세요.")
                     else:
                         blue_team = [label_to_player[l] for l in blue_picks]
                         red_team  = [label_to_player[l] for l in red_picks]
@@ -2340,20 +2830,27 @@ with tab3:
                             if any(lcu_meta.get("objectives", {}).values()):
                                 lcu_extra["objectives"] = lcu_meta["objectives"]
                         with st.spinner("전적 등록 중... (GitHub 저장에 잠시 시간이 걸릴 수 있습니다)"):
-                            ok = record_match_batch(
+                            result = record_match_batch(
                                 blue_team, red_team, winner_key,
                                 positions, champions, bans,
                                 player_stats=final_stats if final_stats else None,
                                 match_date=lcu_meta["date"] if lcu_meta else None,
                                 extra=lcu_extra,
+                                match_id=st.session_state.admin_submit_id,
                             )
 
-                        if ok:
+                        if result == "ok":
                             st.success("✅ 전적이 등록되었습니다!")
                             st.session_state.pop("lcu_import_meta", None)
+                            st.session_state.pop("admin_submit_id", None)  # 다음 경기는 새 ID
+                            st.cache_data.clear()
+                        elif result == "duplicate":
+                            st.warning("이 입력 내용은 이미 등록되었습니다. (버튼이 두 번 눌려 한 번만 저장했어요)")
+                            st.session_state.pop("lcu_import_meta", None)
+                            st.session_state.pop("admin_submit_id", None)
                             st.cache_data.clear()
                         else:
-                            st.error("등록 중 오류가 발생했습니다.")
+                            st.error("등록 중 오류가 발생했습니다. 아무것도 저장되지 않았으니 다시 시도해 주세요.")
 
         # ── 기능 8: 경기 기록 조회·수정·삭제 ────────────────────────
         with admin_tab2:
@@ -2407,10 +2904,8 @@ with tab3:
                             with btn_del:
                                 if st.button("🗑️ 삭제", key=f"del_match_{mid}"):
                                     with st.spinner("삭제 중..."):
-                                        ok1 = revert_match(match)
-                                        updated = [m for m in matches if m["id"] != mid]
-                                        ok2 = save_matches(updated, commit_msg=f"delete: match {mid}")
-                                    if ok1 and ok2:
+                                        ok = delete_match(match)
+                                    if ok:
                                         st.success("삭제 완료!")
                                         st.cache_data.clear()
                                         st.rerun()
@@ -2551,7 +3046,39 @@ with tab3:
         # ── 플레이어 관리 (MMR 수정 / 삭제) ─────────────────────────
         with admin_tab3:
             st.markdown("등록된 플레이어를 관리합니다.")
-            
+
+            # ── 경기 기록 기준 전적 점검·재계산 ──
+            with st.expander("🧮 전적 점검: 플레이어 전적이 경기 기록과 맞는지 확인", expanded=False):
+                st.caption(
+                    "플레이어 목록·리더보드의 승패와 포지션별 통계를 경기 기록과 비교해요. "
+                    "다르면 경기 기록을 기준으로 다시 계산할 수 있어요. (MMR은 바꾸지 않아요)"
+                )
+                _chk_players, _chk_changes = rebuild_inhouse_stats(get_players_cached(), get_matches_cached())
+                if not _chk_changes:
+                    st.success("✅ 모든 플레이어의 전적이 경기 기록과 일치해요.")
+                else:
+                    st.warning(f"경기 기록과 다른 플레이어가 {len(_chk_changes)}명 있어요.")
+                    st.dataframe(
+                        [{
+                            "플레이어": f"{p['name']}#{p.get('tag', '')}",
+                            "현재 전적": f"{o.get('win', 0)}승 {o.get('loss', 0)}패",
+                            "경기 기록 기준": f"{n['win']}승 {n['loss']}패",
+                        } for p, o, n in _chk_changes],
+                        hide_index=True, use_container_width=True,
+                    )
+                    if st.button("경기 기록 기준으로 전적 맞추기", key="rebuild_stats_btn"):
+                        with st.spinner("다시 계산하는 중..."):
+                            _fresh, _changes = rebuild_inhouse_stats(load_players(), load_matches())
+                            ok = bool(_fresh) and (not _changes or save_players(
+                                _fresh, commit_message=f"fix: rebuild inhouse stats from matches ({len(_changes)} players)"))
+                        if ok:
+                            st.success(f"✅ {len(_changes)}명의 전적을 경기 기록에 맞췄어요.")
+                            st.cache_data.clear()
+                            st.rerun()
+                        else:
+                            st.error("저장 중 오류가 발생했습니다.")
+
+
             c_sync, c_recalc, c_elo = st.columns([2, 2, 2])
             with c_recalc:
                 if st.button("⚡ MMR 전체 재계산 (600배율)", use_container_width=True):
@@ -3122,15 +3649,7 @@ with tab4:
         lb_url_map_stat = get_champion_url_map()
 
         # 닉네임 변경 대응: 매치 기록의 이름 대신 PUUID 기준으로 집계하고 현재 닉네임으로 표시
-        lb_name_by_puuid: dict[str, str] = {}
-        for m in reversed(lb_all_matches):  # 오래된 경기 → 최신 경기 순 (최신 이름이 남도록)
-            for side in ["blue", "red"]:
-                for pi in m.get(f"{side}_team", []):
-                    if pi.get("puuid") and pi.get("name"):
-                        lb_name_by_puuid[pi["puuid"]] = pi["name"]
-        for p in lb_players:  # 등록된 플레이어는 현재 닉네임 우선
-            if p.get("puuid"):
-                lb_name_by_puuid[p["puuid"]] = p["name"]
+        lb_name_by_puuid = build_name_by_puuid(lb_all_matches, lb_players)
 
         def _lb_pid(pi: dict) -> str:
             """매치 참가자 식별키 (PUUID 우선, 없으면 이름)"""
