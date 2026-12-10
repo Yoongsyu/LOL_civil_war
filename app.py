@@ -111,7 +111,9 @@ st.markdown("""
     box-shadow: 0 14px 44px rgba(20,14,51,0.55), 0 0 32px rgba(244,114,182,0.12);
 }
 /* 상단 배너 (별수호자 스킨 일러스트) */
-.lcw-hero { min-height: 230px; padding: 1.6rem 2.2rem; }
+/* 배너 높이를 너비에 비례(18:5)시켜 화면 크기와 상관없이 일러스트의 같은 부분(약 절반 높이)이 보이도록 */
+/* (width를 100%로 고정해야 min-height가 비율을 따라 너비를 늘리지 않음) */
+.lcw-hero { box-sizing: border-box; width: 100%; aspect-ratio: 18 / 5; min-height: 230px; padding: 1.6rem 2.2rem; }
 h2, h3 {
     font-family: 'Cinzel', 'Noto Sans KR', sans-serif !important;
     color: #4C1D95 !important;
@@ -247,7 +249,7 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
         max-width: calc(100% - 1rem) !important;
         margin: 3.25rem auto 1.5rem !important;
     }
-    .lcw-hero { min-height: 150px !important; padding: 1rem 1.1rem 1.8rem !important; }
+    .lcw-hero { aspect-ratio: auto !important; min-height: 170px !important; padding: 1rem 1.1rem 1.8rem !important; }
     .lcw-hero-credit { font-size: 0.6rem !important; right: 8px !important; bottom: 6px !important; padding: 1px 7px !important; }
     /* 컬럼 자동 줄바꿈 */
     [data-testid="stHorizontalBlock"] {
@@ -291,21 +293,41 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 # ─── 상단 배너: 접속할 때마다 랜덤 별수호자 스킨 일러스트 (Riot Data Dragon) ─────
 SPLASH_URL = "https://ddragon.leagueoflegends.com/cdn/img/champion/splash/{}_{}.jpg"
 # (Data Dragon 영문 챔피언 ID, 스킨 번호, 스킨 이름) — 2026-12 기준 별 수호자 기본·프레스티지 스킨
+# (챔피언 ID, 스킨 번호, 이름, 세로 초점 %) — 초점은 얼굴이 배너 안에 들어오도록 스킨마다 맞춘 background-position-y
 SG_SKINS = [
-    ("Ahri", 14, "별 수호자 아리"), ("Akali", 61, "별 수호자 아칼리"), ("Ekko", 45, "별 수호자 에코"),
-    ("Ekko", 46, "프레스티지 별 수호자 에코"), ("Ezreal", 18, "별 수호자 이즈리얼"),
-    ("Janna", 7, "별 수호자 잔나"), ("Jinx", 4, "별 수호자 징크스"), ("Kaisa", 40, "별 수호자 카이사"),
-    ("Lulu", 6, "별 수호자 룰루"), ("Lux", 6, "별 수호자 럭스"), ("MissFortune", 15, "별 수호자 미스 포츈"),
-    ("Neeko", 10, "별 수호자 니코"), ("Neeko", 11, "프레스티지 별 수호자 니코"), ("Nilah", 1, "별 수호자 닐라"),
-    ("Orianna", 29, "별 수호자 오리아나"), ("Poppy", 7, "별 수호자 뽀삐"), ("Quinn", 14, "별 수호자 퀸"),
-    ("Rakan", 5, "별 수호자 라칸"), ("Rakan", 36, "구원받은 별 수호자 라칸"), ("Rell", 10, "별 수호자 렐"),
-    ("Senna", 46, "별 수호자 세나"), ("Seraphine", 34, "별 수호자 세라핀"), ("Sona", 35, "별 수호자 소나"),
-    ("Soraka", 7, "별 수호자 소라카"), ("Soraka", 17, "프레스티지 별 수호자 소라카"),
-    ("Syndra", 6, "별 수호자 신드라"), ("Syndra", 34, "프레스티지 별 수호자 신드라"),
-    ("Taliyah", 11, "별 수호자 탈리야"), ("Xayah", 4, "별 수호자 자야"),
-    ("Xayah", 38, "구원받은 별 수호자 자야"), ("Zoe", 9, "별 수호자 조이"),
+    ("Ahri", 14, "별 수호자 아리", 0),
+    ("Akali", 61, "별 수호자 아칼리", 34),
+    ("Ekko", 45, "별 수호자 에코", 0),
+    ("Ekko", 46, "프레스티지 별 수호자 에코", 0),
+    ("Ezreal", 18, "별 수호자 이즈리얼", 5),
+    ("Janna", 7, "별 수호자 잔나", 10),
+    ("Jinx", 4, "별 수호자 징크스", 10),
+    ("Kaisa", 40, "별 수호자 카이사", 20),
+    ("Lulu", 6, "별 수호자 룰루", 38),
+    ("Lux", 6, "별 수호자 럭스", 0),
+    ("MissFortune", 15, "별 수호자 미스 포츈", 5),
+    ("Neeko", 10, "별 수호자 니코", 8),
+    ("Neeko", 11, "프레스티지 별 수호자 니코", 12),
+    ("Nilah", 1, "별 수호자 닐라", 8),
+    ("Orianna", 29, "별 수호자 오리아나", 5),
+    ("Poppy", 7, "별 수호자 뽀삐", 20),
+    ("Quinn", 14, "별 수호자 퀸", 5),
+    ("Rakan", 5, "별 수호자 라칸", 0),
+    ("Rakan", 36, "구원받은 별 수호자 라칸", 3),
+    ("Rell", 10, "별 수호자 렐", 3),
+    ("Senna", 46, "별 수호자 세나", 0),
+    ("Seraphine", 34, "별 수호자 세라핀", 0),
+    ("Sona", 35, "별 수호자 소나", 3),
+    ("Soraka", 7, "별 수호자 소라카", 3),
+    ("Soraka", 17, "프레스티지 별 수호자 소라카", 3),
+    ("Syndra", 6, "별 수호자 신드라", 8),
+    ("Syndra", 34, "프레스티지 별 수호자 신드라", 0),
+    ("Taliyah", 11, "별 수호자 탈리야", 3),
+    ("Xayah", 4, "별 수호자 자야", 5),
+    ("Xayah", 38, "구원받은 별 수호자 자야", 8),
+    ("Zoe", 9, "별 수호자 조이", 3),
 ]
-if "hero_skin" not in st.session_state:  # 세션(접속)마다 한 번만 뽑음 → 새로고침하면 바뀜
+if st.session_state.get("hero_skin") not in SG_SKINS:  # 세션(접속)마다 한 번만 뽑음 → 새로고침하면 바뀜
     st.session_state.hero_skin = random.choice(SG_SKINS)
 HERO_SKIN = st.session_state.hero_skin
 _hero_url = SPLASH_URL.format(HERO_SKIN[0], HERO_SKIN[1])
@@ -313,7 +335,7 @@ _hero_url = SPLASH_URL.format(HERO_SKIN[0], HERO_SKIN[1])
 # ─── 타이틀 배너 ──────────────────────────────────────────────────
 # 제목이 있는 왼쪽만 살짝 어둡게, 나머지는 스킨 일러스트가 그대로 보이도록
 _hero_bg = ("linear-gradient(90deg, rgba(20,14,51,0.80) 0%, rgba(20,14,51,0.45) 32%, rgba(20,14,51,0) 58%), "
-            f"url('{_hero_url}') center 22% / cover no-repeat, #24165A")
+            f"url('{_hero_url}') center {HERO_SKIN[3]}% / cover no-repeat, #24165A")
 _sparkles = "".join(
     f"<span style=\"position:absolute; left:{x}%; top:{y}%; font-size:{sz}rem; color:{c}; opacity:0.85; "
     f"text-shadow:0 0 8px {c};\">✦</span>"
