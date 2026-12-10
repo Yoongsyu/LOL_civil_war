@@ -295,13 +295,19 @@ def _get_repo():
     return Github(token).get_repo(repo_name)
 
 
+def sort_matches_by_date(matches: list) -> list:
+    """경기 시각(date) 기준 최신 경기가 앞에 오도록 정렬.
+    같은 시각이면 기존 순서(나중에 등록한 경기가 앞)를 유지한다."""
+    return sorted(matches, key=lambda m: m.get("date", ""), reverse=True)
+
+
 def load_matches() -> list:
     try:
         repo = _get_repo()
         try:
             contents = repo.get_contents(MATCHES_FILE)
             data = json.loads(contents.decoded_content.decode("utf-8"))
-            return data.get("matches", [])
+            return sort_matches_by_date(data.get("matches", []))
         except GithubException as e:
             if e.status == 404:
                 return []
@@ -314,7 +320,7 @@ def load_matches() -> list:
 def save_matches(matches: list, commit_msg: str = "update: matches data") -> bool:
     try:
         repo = _get_repo()
-        data = json.dumps({"matches": matches}, ensure_ascii=False, indent=2)
+        data = json.dumps({"matches": sort_matches_by_date(matches)}, ensure_ascii=False, indent=2)
         try:
             contents = repo.get_contents(MATCHES_FILE)
             repo.update_file(MATCHES_FILE, commit_msg, data, contents.sha)
@@ -560,7 +566,7 @@ def recalculate_all_elo() -> bool:
         p["inhouse_delta"] = 0
         p["mmr"] = solo_mmr
 
-    # 오래된 경기부터 순서대로 재생 (저장 순서가 최신 우선이므로 역순)
+    # 오래된 경기부터 순서대로 재생 (경기 시각 최신 우선으로 정렬돼 있으므로 역순)
     matches = load_matches()
     for match in reversed(matches):
         blue = match.get("blue_team", [])
