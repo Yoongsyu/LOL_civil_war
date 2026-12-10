@@ -10,7 +10,7 @@
           "tag": "KR1",
           "position": "TOP",
           "champion": "뽀삐",
-          "mmr_delta": 22,
+          "mmr_delta": 25,
           "stats": {
             "kills": 1,
             "deaths": 0,
@@ -37,7 +37,7 @@
           "tag": "KR1",
           "position": "JNG",
           "champion": "신 짜오",
-          "mmr_delta": 22,
+          "mmr_delta": 25,
           "stats": {
             "kills": 14,
             "deaths": 1,
@@ -64,7 +64,7 @@
           "tag": "보급벌레",
           "position": "MID",
           "champion": "흐웨이",
-          "mmr_delta": 22,
+          "mmr_delta": 25,
           "stats": {
             "kills": 7,
             "deaths": 3,
@@ -91,7 +91,7 @@
           "tag": "8969",
           "position": "ADC",
           "champion": "미스 포츈",
-          "mmr_delta": 22,
+          "mmr_delta": 25,
           "stats": {
             "kills": 13,
             "deaths": 3,
@@ -118,7 +118,7 @@
           "tag": "KR1",
           "position": "SUP",
           "champion": "라칸",
-          "mmr_delta": 22,
+          "mmr_delta": 25,
           "stats": {
             "kills": 1,
             "deaths": 2,
@@ -147,7 +147,7 @@
           "tag": "Kr2",
           "position": "TOP",
           "champion": "올라프",
-          "mmr_delta": -22,
+          "mmr_delta": -25,
           "stats": {
             "kills": 3,
             "deaths": 6,
@@ -174,7 +174,7 @@
           "tag": "아님말고",
           "position": "JNG",
           "champion": "릴리아",
-          "mmr_delta": -22,
+          "mmr_delta": -25,
           "stats": {
             "kills": 1,
             "deaths": 8,
@@ -201,7 +201,7 @@
           "tag": "KR1",
           "position": "MID",
           "champion": "갈리오",
-          "mmr_delta": -22,
+          "mmr_delta": -25,
           "stats": {
             "kills": 1,
             "deaths": 7,
@@ -228,7 +228,7 @@
           "tag": "KR1",
           "position": "ADC",
           "champion": "시비르",
-          "mmr_delta": -22,
+          "mmr_delta": -25,
           "stats": {
             "kills": 2,
             "deaths": 7,
@@ -255,7 +255,7 @@
           "tag": "1111",
           "position": "SUP",
           "champion": "소나",
-          "mmr_delta": -22,
+          "mmr_delta": -25,
           "stats": {
             "kills": 2,
             "deaths": 8,
