@@ -4,7 +4,7 @@
 
 ## 🛠 기술 스택
 - **Framework**: Streamlit (Python)
-- **API**: Riot API (Tier 정보), GitHub API (데이터 저장소)
+- **API**: Riot API (Tier 정보), GitHub API (데이터 저장소), Gemini API (AI 경기 요약·분석, 무료 등급)
 - **Storage**: GitHub Repository (`data/players.json`, `data/matches.json`)
 - **Development**: Google Project IDX + Claude Code
 
@@ -64,6 +64,19 @@
 - 페이지 배경은 이미지 없이 CSS로 그린 별이 뜬 밤하늘이고, 내용은 밝은 라벤더 패널 위에 표시합니다. 강조색은 분홍·보라입니다.
 - `.streamlit/config.toml`에서 Streamlit 기본 강조색을 라벤더로 바꾸고, 항상 밝은 테마로 표시하도록 고정합니다. (비밀 값은 이 파일이 아니라 `secrets.toml`에 두며, `secrets.toml`은 커밋하지 않습니다.)
 - Riot Developer Portal 정책에 따라 페이지 맨 아래에 Riot Games 고지문을 표시합니다. Riot 로고는 사용하지 않습니다.
+
+### 7. AI 경기 요약 · AI 분석 (Gemini 무료 API)
+- **설정**: [Google AI Studio](https://aistudio.google.com/)에서 API 키를 발급받아 Streamlit secrets에 넣습니다. 키가 없으면 AI 기능만 숨겨지고 나머지는 그대로 동작합니다.
+  ```toml
+  GEMINI_API_KEY = "발급받은 키"
+  # GEMINI_MODEL = "gemini-3.8-flash"   # 선택. 기본 모델이 안 되면 gemini-3.5-flash-lite로 다시 시도
+  ```
+- **AI 경기 요약**: 관리자가 전적을 등록하면 Gemini가 경기 기록(K/D/A·딜량·CS·오브젝트 등)을 보고 제목과 2~3문장 요약을 써서 경기 기록(`ai_summary`)에 저장합니다. 전적 조회 스코어보드 위와 관리자 > 경기 기록에서 보입니다.
+    - 관리자 > 경기 기록에서 경기별로 다시 만들거나, 요약 없는 지난 경기를 최근 경기부터 일괄로 만들 수 있습니다. (챔피언·K/D/A 기록이 전혀 없는 경기는 제외)
+    - 경기를 수정하면 수정한 내용으로 요약을 다시 만듭니다.
+- **AI 분석** (나의 통계): "AI 분석 보기"를 누르면 그 플레이어의 통계(포지션·챔피언별 성적, 듀오·상대 전적, 세부 지표와 내전 평균 비교 등)를 보고 한줄 평·강점·아쉬운 점·추천을 정리합니다. 같은 통계면 저장된 결과를 다시 보여주고, 새 경기가 등록되면 다시 분석할 수 있습니다.
+- **개인정보**: Gemini 무료 등급은 보낸 내용을 Google이 제품 개선에 쓰고 사람이 검토할 수 있으므로, 닉네임 대신 `{B1}`(블루팀 1번)·`{P3}` 같은 표기를 보내고 화면에 보여줄 때 현재 닉네임으로 바꿉니다. (조사 은/는·이/가도 닉네임에 맞게 고침) Riot ID·PUUID는 보내지 않습니다.
+- **사용량 한도**: 무료 등급은 분당·하루 요청 수 한도가 있어, 한도에 걸리면 안내 메시지를 보여주고 다음에 다시 시도하게 합니다. (하루 한도는 태평양 시간 자정, 한국 시간 오후 4~5시에 초기화)
 
 ## 📊 데이터 구조 (JSON)
 

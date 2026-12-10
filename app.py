@@ -31,6 +31,17 @@ from balancer import (
     find_balanced_teams_with_positions,
     get_most_played_position,
 )
+from ai_insights import (
+    AIError,
+    ai_status,
+    summarize_match,
+    can_summarize,
+    analyze_player,
+    restore_names,
+    match_token_names,
+    split_summary,
+    prompt_hash,
+)
 
 # ─── 상수 ─────────────────────────────────────────────────────────
 MATCHES_FILE = "data/matches.json"
@@ -423,6 +434,32 @@ def save_matches(matches: list, commit_msg: str = "update: matches data") -> boo
     except Exception as e:
         st.error(f"경기 기록 저장 오류: {str(e)}")
         return False
+
+
+def save_match_summaries(summaries: dict) -> bool:
+    """AI 경기 요약 저장. summaries: {경기 ID: summarize_match() 결과}.
+    저장 직전에 최신 경기 기록을 다시 읽어 요약 필드만 바꾼다."""
+    matches = load_matches()
+    hit = 0
+    for m in matches:
+        if m.get("id") in summaries:
+            m["ai_summary"] = summaries[m["id"]]
+            hit += 1
+    if not hit:
+        return False
+    return save_matches(matches, commit_msg=f"feat: AI 경기 요약 {hit}개 저장")
+
+
+def generate_and_save_summary(match: dict) -> tuple[bool, str]:
+    """AI 경기 요약을 만들어 저장 → (성공 여부, 실패 이유)"""
+    try:
+        summary = summarize_match(match)
+    except AIError as e:
+        return False, str(e)
+    if not save_match_summaries({match["id"]: summary}):
+        return False, "요약은 만들었지만 저장하지 못했어요."
+    match["ai_summary"] = summary
+    return True, ""
 
 
 def save_players_and_matches(players: list, matches: list, commit_msg: str) -> bool:
@@ -1738,8 +1775,67 @@ def show_team_result(result: dict, with_positions: bool):
     )
 
 
-def show_match_scoreboard(match: dict, highlight_puuid: str = "") -> None:
-    """한 경기 스코어보드를 OP.GG 스타일로 렌더링"""
+def ai_summary_html(match: dict, names: dict) -> str:
+    """경기 기록에 저장된 AI 경기 요약 → 카드 HTML (요약이 없으면 빈 문자열).
+    요약에는 닉네임 대신 {B1}·{R1} 표기가 저장돼 있어서, 보여줄 때 현재 닉네임으로 바꾼다."""
+    summary = match.get("ai_summary") or {}
+    if not summary.get("text"):
+        return ""
+    token_names = match_token_names(match, names)
+    title, body = split_summary(summary["text"])
+
+    def fmt(text: str) -> str:
+        return restore_names(html_escape(text).replace("~", "&#126;"), token_names,
+                             wrap=lambda n: f"<b>{html_escape(n)}</b>")
+
+    title_html = (f"<div style='font-weight:800;color:#3B0764;font-size:0.95rem;margin:0.15rem 0 0.2rem;'>"
+                  f"{fmt(title)}</div>" if title else "")
+    return (
+        f"<div style='border:1px solid #DDD6FE;background:linear-gradient(135deg,#FAF5FF,#FDF2F8);"
+        f"border-radius:10px;padding:0.6rem 0.85rem;margin-bottom:0.6rem;'>"
+        f"<div style='font-size:0.7rem;color:#7C3AED;font-weight:700;'>🤖 AI 경기 요약</div>"
+        f"{title_html}"
+        f"<div style='font-size:0.85rem;color:#334155;line-height:1.6;'>{fmt(body)}</div>"
+        f"</div>"
+    )
+
+
+AI_BATCH_DELAY_SEC = 4  # 일괄 요약 때 경기 사이 쉬는 시간 (Gemini 무료 등급의 분당 요청 한도 대비)
+
+
+def auto_summarize_new_match(match_id: str) -> None:
+    """(관리자) 경기 등록 직후 AI 경기 요약을 만들어 저장하고 화면에 보여줌. 실패해도 등록에는 영향 없음."""
+    if not match_id or not ai_status()[0]:
+        return
+    match = next((m for m in load_matches() if m.get("id") == match_id), None)
+    if not match or not can_summarize(match):
+        return
+    with st.spinner("🤖 Gemini가 경기 요약을 쓰는 중..."):
+        ok, why = generate_and_save_summary(match)
+    if ok:
+        st.cache_data.clear()
+        st.markdown(ai_summary_html(match, build_name_by_puuid([match], get_players_cached())),
+                    unsafe_allow_html=True)
+    else:
+        st.warning(f"AI 경기 요약은 만들지 못했어요. {why} (관리자 › 경기 기록에서 다시 만들 수 있어요)")
+
+
+def show_ai_flash(where: str) -> None:
+    """버튼을 누른 뒤 화면을 다시 그려도 결과 메시지가 그 자리에 보이도록 (한 번만 표시)"""
+    flash = st.session_state.get("ai_flash")
+    if flash and flash.get("where") == where:
+        st.session_state.pop("ai_flash")
+        (st.success if flash["kind"] == "success" else st.warning)(flash["msg"])
+
+
+def show_match_scoreboard(match: dict, highlight_puuid: str = "", names: dict | None = None) -> None:
+    """한 경기 스코어보드를 OP.GG 스타일로 렌더링
+    names: {PUUID: 현재 닉네임} (AI 경기 요약 표시용, 여러 경기를 그릴 때 한 번만 만들어 넘김)"""
+    if names is None:
+        names = build_name_by_puuid(get_matches_cached(), get_players_cached())
+    summary_html = ai_summary_html(match, names)
+    if summary_html:
+        st.markdown(summary_html, unsafe_allow_html=True)
     url_map = get_champion_url_map()
     winner  = match.get("winner", "blue")
 
@@ -2242,6 +2338,189 @@ def _render_duration_stats(s: dict) -> None:
     st.caption(f"※ 경기 시간이 기록된 {len(timed)}경기 기준이에요. (롤 클라이언트 경기 파일로 등록한 경기) {avg_txt}")
 
 
+def _rate_summary(entries: list) -> dict:
+    """[(선수 stats, 경기 분)] → 분당 CS·골드·딜량·받은 피해·시야 점수 (롤 클라이언트 파일 경기만)"""
+    timed = [(st_, mins) for st_, mins in entries if mins > 0 and "cs" in st_]
+    total_min = sum(mins for _, mins in timed)
+    keys = ("cs", "gold", "damage", "damage_taken", "vision_score")
+    if not total_min:
+        return {}
+    return {k: sum(st_.get(k, 0) for st_, _ in timed) / total_min for k in keys}
+
+
+def _kda_summary(stats_list: list) -> tuple | None:
+    """[선수 stats] → (평균 K, D, A) (K/D/A가 기록된 경기만)"""
+    rows = [x for x in stats_list if {"kills", "deaths", "assists"} <= set(x)]
+    if not rows:
+        return None
+    n = len(rows)
+    return tuple(sum(r[k] for r in rows) / n for k in ("kills", "deaths", "assists"))
+
+
+def build_player_ai_prompt(player: dict, s: dict, matches: list) -> tuple[str, dict]:
+    """나의 통계 → Gemini에 보낼 통계 글. 다른 플레이어는 닉네임 대신 {P1} 표기.
+    반환: (글, {puuid: "P1"})"""
+    tokens: dict[str, str] = {}
+
+    def tok(pid: str) -> str:
+        if pid not in tokens:
+            tokens[pid] = f"P{len(tokens) + 1}"
+        return "{" + tokens[pid] + "}"
+
+    def rec(w: int, t: int) -> str:
+        return f"{t}판 {w}승 {t - w}패 (승률 {w / t * 100:.0f}%)" if t else "기록 없음"
+
+    puuid = player["puuid"]
+    total = s["wins"] + s["losses"]
+    solo = player.get("solo_mmr", player.get("mmr", 0))
+    mmr = player.get("mmr", solo)
+    recent = s["games"][:MY_RECENT_GAMES]
+    r_w = sum(1 for g in recent if g["win"])
+    (b_w, b_l), (r_w2, r_l2) = s["side"]["blue"], s["side"]["red"]
+    L = [
+        "[기본 정보]",
+        f"솔로 랭크: {player.get('solo_tier', 'UNRANKED')} {player.get('solo_rank', '')} {player.get('solo_lp', 0)}LP",
+        f"내전 전체: {rec(s['wins'], total)}",
+        f"내전 MMR {mmr:,} (솔랭 기준 {solo:,}에서 내전 성적으로 {mmr - solo:+,})",
+        f"최근 {len(recent)}경기: {r_w}승 {len(recent) - r_w}패, 현재 {s['streak']}{'연승' if s['streak_win'] else '연패'}, "
+        f"최다 연승 {s['max_win_streak']}, 최다 연패 {s['max_loss_streak']}",
+        f"진영별: 블루팀 {rec(b_w, b_w + b_l)}, 레드팀 {rec(r_w2, r_w2 + r_l2)}",
+    ]
+
+    pos_rec: dict[str, list] = {}
+    champ_rec: dict[str, list] = {}
+    for g in s["games"]:
+        e = g["entry"]
+        if e.get("position"):
+            r = pos_rec.setdefault(e["position"], [0, 0])
+            r[0] += g["win"]
+            r[1] += 1
+        if e.get("champion"):
+            r = champ_rec.setdefault(e["champion"], [0, 0, {}])
+            r[0] += g["win"]
+            r[1] += 1
+            r[2][e.get("position", "")] = r[2].get(e.get("position", ""), 0) + 1
+    L.append("\n[포지션별 성적] (판수 많은 순)")
+    for pos, (w, t) in sorted(pos_rec.items(), key=lambda x: -x[1][1]):
+        L.append(f"- {POSITION_KR.get(pos, pos)}: {rec(w, t)}")
+    if champ_rec:
+        L.append("\n[챔피언별 성적] (판수 많은 순, 최대 8개)")
+        for champ, (w, t, poss) in sorted(champ_rec.items(), key=lambda x: -x[1][1])[:8]:
+            main_pos = POSITION_KR.get(max(poss, key=poss.get), "")
+            L.append(f"- {champ}{f' ({main_pos})' if main_pos else ''}: {rec(w, t)}")
+
+    def ranked(title: str, rows: list, label: str) -> None:
+        if rows:
+            L.append(f"\n[{title}]")
+            for pid, w, t, _ in rows:
+                L.append(f"- {label(pid)}: {rec(w, t)}")
+
+    duo_best = rank_records(s["duo"], MY_MIN_DUO_GAMES, limit=3)
+    ranked("같은 팀일 때 우리 팀 승률이 높은 플레이어 (3판 이상)", duo_best, tok)
+    ranked("같은 팀일 때 우리 팀 승률이 낮은 플레이어 (3판 이상)",
+           rank_records(s["duo"], MY_MIN_DUO_GAMES, lowest=True, exclude={r[0] for r in duo_best}, limit=3), tok)
+    opp_best = rank_records(s["opp"], MY_MIN_OPP_GAMES, limit=3)
+    ranked("상대 팀일 때 내가 잘 이긴 플레이어 (내 기준 승률)", opp_best, tok)
+    ranked("상대 팀일 때 나를 잘 이긴 플레이어 (내 기준 승률)",
+           rank_records(s["opp"], MY_MIN_OPP_GAMES, lowest=True, exclude={r[0] for r in opp_best}, limit=3), tok)
+    lane_best = rank_records(s["lane"], MY_MIN_LANE_GAMES, limit=3)
+    ranked("같은 포지션으로 맞붙었을 때 내가 잘 이긴 상대 (경기 최종 승패 기준)", lane_best, tok)
+    ranked("같은 포지션으로 맞붙었을 때 나를 잘 이긴 상대 (경기 최종 승패 기준)",
+           rank_records(s["lane"], MY_MIN_LANE_GAMES, lowest=True, exclude={r[0] for r in lane_best}, limit=3), tok)
+    champ_hard = rank_records(s["vs_champ"], MY_MIN_CHAMP_GAMES, lowest=True, limit=3)
+    ranked("상대 팀에 있을 때 내 승률이 낮은 챔피언", champ_hard, str)
+    ranked("상대 팀에 있을 때 내 승률이 높은 챔피언",
+           rank_records(s["vs_champ"], MY_MIN_CHAMP_GAMES, exclude={r[0] for r in champ_hard}, limit=3), str)
+
+    # 세부 지표: 내 평균과 내전 전체 평균·주 포지션 평균 비교
+    main_pos = max(s["positions"], key=s["positions"].get) if s["positions"] else ""
+    mine, everyone, same_pos = [], [], []
+    my_stats, all_stats = [], []
+    for m in matches:
+        mins = (m.get("duration") or 0) / 60
+        for side in ("blue", "red"):
+            for pi in m.get(f"{side}_team", []):
+                st_ = pi.get("stats") or {}
+                if not st_:
+                    continue
+                all_stats.append(st_)
+                everyone.append((st_, mins))
+                if pi.get("position") == main_pos:
+                    same_pos.append((st_, mins))
+                if pi.get("puuid") == puuid:
+                    my_stats.append(st_)
+                    mine.append((st_, mins))
+    my_kda, all_kda = _kda_summary(my_stats), _kda_summary(all_stats)
+    if my_kda:
+        n_kda = sum(1 for x in my_stats if {"kills", "deaths", "assists"} <= set(x))
+        ratio = (my_kda[0] + my_kda[2]) / max(my_kda[1], 0.1)
+        L.append(f"\n[K/D/A] 기록된 {n_kda}경기 평균 {my_kda[0]:.1f}/{my_kda[1]:.1f}/{my_kda[2]:.1f} (KDA {ratio:.2f})"
+                 + (f" (내전 전체 평균 {all_kda[0]:.1f}/{all_kda[1]:.1f}/{all_kda[2]:.1f})" if all_kda else ""))
+    my_rate = _rate_summary(mine)
+    if my_rate:
+        all_rate, pos_rate = _rate_summary(everyone), _rate_summary(same_pos)
+        ext = [x for x, _ in mine if "cs" in x]
+        pos_kr = POSITION_KR.get(main_pos, main_pos)
+        L.append(f"\n[세부 지표] 롤 클라이언트 파일로 등록한 {len(ext)}경기 기준 "
+                 f"(괄호: 내전 전체 평균 · {pos_kr} 포지션 평균)")
+        for key, label, fmt_ in (("cs", "분당 CS", ".1f"), ("gold", "분당 골드", ",.0f"),
+                                 ("damage", "분당 챔피언 딜량", ",.0f"), ("damage_taken", "분당 받은 피해", ",.0f"),
+                                 ("vision_score", "분당 시야 점수", ".2f")):
+            L.append(f"- {label} {my_rate[key]:{fmt_}} ({all_rate.get(key, 0):{fmt_}} · {pos_rate.get(key, 0):{fmt_}})")
+        n = len(ext)
+        L.append(f"- 경기당 와드 설치 {sum(x.get('wards_placed', 0) for x in ext) / n:.1f}, "
+                 f"제거 {sum(x.get('wards_killed', 0) for x in ext) / n:.1f}, "
+                 f"제어 와드 구매 {sum(x.get('control_wards', 0) for x in ext) / n:.1f}")
+        L.append(f"- 퍼스트 블러드 {sum(1 for x in ext if x.get('first_blood'))}회, 멀티킬 누적 "
+                 + ", ".join(f"{lab} {sum(int(x.get(k, 0)) for x in ext)}" for lab, k in
+                             (("더블킬", "double_kills"), ("트리플킬", "triple_kills"),
+                              ("쿼드라킬", "quadra_kills"), ("펜타킬", "penta_kills"))))
+
+    timed = [(g, g["match"]["duration"] / 60) for g in s["games"] if g["match"].get("duration")]
+    if timed:
+        L.append("\n[경기 시간별 승률]")
+        for label, lo, hi in MY_DURATION_BUCKETS:
+            bucket = [g for g, mins in timed if lo <= mins < hi]
+            if bucket:
+                L.append(f"- {label}: {rec(sum(1 for g in bucket if g['win']), len(bucket))}")
+    return "\n".join(L), tokens
+
+
+def render_ai_analysis(player: dict, s: dict, matches: list, names: dict) -> None:
+    """나의 통계 › AI 분석: 버튼을 누르면 Gemini가 통계를 보고 강점·약점·추천을 정리"""
+    ok, why = ai_status()
+    if not ok:
+        st.caption(f"관리자가 Gemini API 키를 설정하면 AI가 통계를 보고 강점·약점을 정리해 줘요. ({why})")
+        return
+    prompt, tokens = build_player_ai_prompt(player, s, matches)
+    key = f"ai_analysis_{player['puuid']}"
+    h = prompt_hash(prompt)
+    saved = st.session_state.get(key)
+    if not (saved and saved.get("hash") == h):
+        intro = st.empty()  # 분석이 나오면 안내·버튼을 지움
+        with intro.container():
+            st.caption("Gemini(무료 AI)가 이 플레이어의 통계를 보고 강점·약점과 추천을 정리해요. "
+                       "닉네임은 가리고 통계만 보내요.")
+            clicked = st.button("🤖 AI 분석 보기", key=f"ai_btn_{player['puuid']}")
+        if not clicked:
+            return
+        with st.spinner("🤖 Gemini가 통계를 분석하는 중... (10초 정도 걸려요)"):
+            try:
+                text = analyze_player(prompt)
+            except AIError as e:
+                st.warning(f"AI 분석을 만들지 못했어요. {e}")
+                return
+        intro.empty()
+        saved = {"hash": h, "text": text}
+        st.session_state[key] = saved
+    token_names = {t: names.get(pid, "?") for pid, t in tokens.items()}
+    with st.container(border=True):
+        # 물결표(~) 두 개가 취소선으로 바뀌지 않도록 (예: '3~4판')
+        st.markdown(restore_names(saved["text"], token_names).replace("~", "\\~"))
+    st.caption("※ Gemini가 위 통계를 보고 쓴 글이라 틀린 내용이 있을 수 있어요. "
+               "새 경기가 등록되면 다시 분석할 수 있어요.")
+
+
 def render_my_stats(player: dict, matches: list, players: list) -> None:
     """나의 통계 탭 본문"""
     puuid = player["puuid"]
@@ -2296,6 +2575,11 @@ def render_my_stats(player: dict, matches: list, players: list) -> None:
                 f"(왼쪽이 가장 최근 · 아이콘에 마우스를 올리면 경기 정보)</span></div>",
                 unsafe_allow_html=True)
     st.markdown(_my_recent_html(recent, get_champion_url_map()), unsafe_allow_html=True)
+
+    # ── AI 분석 ────────────────────────────────────────────────
+    st.markdown("---")
+    st.subheader("🤖 AI 분석")
+    render_ai_analysis(player, s, matches, names)
 
     # ── MMR 변화 ───────────────────────────────────────────────
     st.markdown("---")
@@ -2739,6 +3023,7 @@ with tab5:
         st.markdown("<br>", unsafe_allow_html=True)
 
         # ── 경기 카드 목록 ────────────────────────────────────
+        history_names = build_name_by_puuid(hist_matches, get_players_cached())
         for m in filtered:
             winner  = m.get("winner", "blue")
             date    = m.get("date", "")
@@ -2787,7 +3072,7 @@ with tab5:
                 expander_label += f"&ensp;{date}&ensp;#{mid}"
 
             with st.expander(f"{date}  |  {'🔵 블루팀 WIN' if winner == 'blue' else '🔴 레드팀 WIN'}  |  #{mid}"):
-                show_match_scoreboard(m, highlight_puuid=hl_puuid)
+                show_match_scoreboard(m, highlight_puuid=hl_puuid, names=history_names)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -3087,9 +3372,11 @@ with tab3:
 
                         if result == "ok":
                             st.success("✅ 전적이 등록되었습니다!")
+                            _new_match_id = st.session_state.get("admin_submit_id")
                             st.session_state.pop("lcu_import_meta", None)
                             st.session_state.pop("admin_submit_id", None)  # 다음 경기는 새 ID
                             st.cache_data.clear()
+                            auto_summarize_new_match(_new_match_id)
                         elif result == "duplicate":
                             st.warning("이 입력 내용은 이미 등록되었습니다. (버튼이 두 번 눌려 한 번만 저장했어요)")
                             st.session_state.pop("lcu_import_meta", None)
@@ -3103,10 +3390,47 @@ with tab3:
             matches = load_matches()
             edit_champ_list = get_champion_list()
 
+            ai_on = ai_status()[0]
             if not matches:
                 st.info("등록된 경기 기록이 없습니다.")
             else:
                 st.caption(f"총 {len(matches)}경기 기록됨")
+                admin_names = build_name_by_puuid(matches, get_players_cached())
+                if not ai_on:
+                    st.caption("🤖 secrets에 GEMINI_API_KEY를 넣으면 경기마다 AI 경기 요약을 만들 수 있어요.")
+                show_ai_flash("batch")
+                missing_summary = [m for m in matches if not m.get("ai_summary") and can_summarize(m)]
+                if ai_on and missing_summary:
+                    with st.expander(f"🤖 AI 경기 요약 일괄 만들기 · 요약 없는 경기 {len(missing_summary)}개"):
+                        st.caption(
+                            "최근 경기부터 차례로 만들어요. Gemini 무료 사용량 한도 때문에 경기 사이에 몇 초씩 쉬고, "
+                            "한도에 걸리면 그때까지 만든 요약만 저장해요."
+                        )
+                        batch_n = st.number_input(
+                            "만들 경기 수", min_value=1, max_value=min(20, len(missing_summary)),
+                            value=min(5, len(missing_summary)), key="ai_batch_n",
+                        )
+                        if st.button("🤖 요약 만들기", key="ai_batch_go"):
+                            done, stop_reason = {}, ""
+                            bar = st.progress(0.0, text="요약을 만드는 중...")
+                            for i, m in enumerate(missing_summary[:batch_n]):
+                                if i:
+                                    time.sleep(AI_BATCH_DELAY_SEC)
+                                try:
+                                    done[m["id"]] = summarize_match(m)
+                                except AIError as e:
+                                    stop_reason = str(e)
+                                    break
+                                bar.progress((i + 1) / batch_n, text=f"{i + 1} / {batch_n}경기 완료")
+                            if done and not save_match_summaries(done):
+                                stop_reason, done = "요약은 만들었지만 저장하지 못했어요.", {}
+                            st.session_state["ai_flash"] = {
+                                "where": "batch", "kind": "warning" if stop_reason else "success",
+                                "msg": f"AI 경기 요약 {len(done)}개를 저장했어요."
+                                       + (f" 중간에 멈췄어요: {stop_reason}" if stop_reason else ""),
+                            }
+                            st.cache_data.clear()
+                            st.rerun()
                 for match in matches:
                     mid = match["id"]
                     winner_str = "🔵 블루팀" if match["winner"] == "blue" else "🔴 레드팀"
@@ -3141,8 +3465,24 @@ with tab3:
                                     f"레드: {', '.join(r_bans) or '없음'}"
                                 )
 
+                            summary_html = ai_summary_html(match, admin_names)
+                            if summary_html:
+                                st.markdown(summary_html, unsafe_allow_html=True)
+                            show_ai_flash(mid)
+
                             st.markdown("---")
-                            btn_edit, btn_del, _ = st.columns([1, 1, 3])
+                            btn_edit, btn_del, btn_ai, _ = st.columns([1, 1, 1.6, 1.4])
+                            with btn_ai:
+                                ai_label = "🤖 AI 요약 다시 만들기" if match.get("ai_summary") else "🤖 AI 요약 만들기"
+                                if ai_on and can_summarize(match) and st.button(ai_label, key=f"ai_sum_{mid}"):
+                                    with st.spinner("🤖 Gemini가 경기 요약을 쓰는 중..."):
+                                        s_ok, why = generate_and_save_summary(match)
+                                    st.session_state["ai_flash"] = {
+                                        "where": mid, "kind": "success" if s_ok else "warning",
+                                        "msg": "AI 경기 요약을 저장했어요." if s_ok else f"AI 요약을 만들지 못했어요. {why}",
+                                    }
+                                    st.cache_data.clear()
+                                    st.rerun()
                             with btn_edit:
                                 if st.button("✏️ 수정", key=f"edit_btn_{mid}"):
                                     st.session_state.editing_match = mid
@@ -3266,7 +3606,8 @@ with tab3:
                             with save_col:
                                 if st.button("💾 저장", type="primary", key=f"edit_save_{mid}"):
                                     new_match = {
-                                        **match,
+                                        # 예전 AI 요약은 수정 전 내용이라 빼고, 저장 후 다시 만든다
+                                        **{k: v for k, v in match.items() if k != "ai_summary"},
                                         "winner": new_winner_key,
                                         "blue_team": new_blue,
                                         "red_team":  new_red,
@@ -3281,6 +3622,15 @@ with tab3:
                                         st.success("수정 완료!")
                                         st.session_state.editing_match = None
                                         st.cache_data.clear()
+                                        if ai_on and can_summarize(new_match):
+                                            with st.spinner("🤖 수정한 내용으로 AI 경기 요약을 다시 쓰는 중..."):
+                                                s_ok, why = generate_and_save_summary(new_match)
+                                            if not s_ok:
+                                                st.session_state["ai_flash"] = {
+                                                    "where": mid, "kind": "warning",
+                                                    "msg": f"경기는 수정했지만 AI 요약은 다시 만들지 못했어요. {why}",
+                                                }
+                                            st.cache_data.clear()
                                         st.rerun()
                                     else:
                                         st.error("수정 중 오류가 발생했습니다.")
