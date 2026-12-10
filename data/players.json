@@ -9,27 +9,27 @@
       "solo_lp": 8,
       "mmr": 768,
       "inhouse_stats": {
-        "win": 56,
+        "win": 55,
         "loss": 65,
         "positions": {
           "TOP": 7,
           "JNG": 2,
           "MID": 5,
           "ADC": 46,
-          "SUP": 61
+          "SUP": 60
         },
         "position_wins": {
           "TOP": 2,
           "JNG": 1,
           "MID": 3,
           "ADC": 20,
-          "SUP": 30
+          "SUP": 29
         },
         "position_champions": {
           "SUP": {
             "세라핀": 7,
             "잔나": 6,
-            "브라움": 11,
+            "브라움": 10,
             "카르마": 2,
             "룰루": 8,
             "소라카": 1,
@@ -85,20 +85,20 @@
       "solo_lp": 70,
       "mmr": 1962,
       "inhouse_stats": {
-        "win": 55,
+        "win": 54,
         "loss": 66,
         "positions": {
           "TOP": 30,
           "JNG": 37,
           "MID": 9,
-          "ADC": 21,
+          "ADC": 20,
           "SUP": 24
         },
         "position_wins": {
           "TOP": 12,
           "JNG": 17,
           "MID": 5,
-          "ADC": 10,
+          "ADC": 9,
           "SUP": 11
         },
         "position_champions": {
@@ -137,7 +137,7 @@
             "시비르": 2,
             "칼리스타": 1,
             "트위치": 5,
-            "세나": 5,
+            "세나": 4,
             "직스": 3,
             "애쉬": 1,
             "사이온": 1
@@ -184,17 +184,17 @@
       "solo_lp": 10,
       "mmr": 1397,
       "inhouse_stats": {
-        "win": 61,
+        "win": 60,
         "loss": 46,
         "positions": {
-          "TOP": 43,
+          "TOP": 42,
           "JNG": 20,
           "MID": 6,
           "ADC": 19,
           "SUP": 19
         },
         "position_wins": {
-          "TOP": 27,
+          "TOP": 26,
           "JNG": 8,
           "MID": 2,
           "ADC": 10,
@@ -226,7 +226,7 @@
             "갱플랭크": 1,
             "요네": 1,
             "하이머딩거": 1,
-            "럼블": 5,
+            "럼블": 4,
             "우르곳": 1,
             "쉔": 3,
             "말자하": 1,
@@ -270,13 +270,13 @@
       "mmr": 1847,
       "inhouse_stats": {
         "win": 66,
-        "loss": 49,
+        "loss": 48,
         "positions": {
           "TOP": 17,
           "JNG": 5,
           "MID": 73,
           "ADC": 9,
-          "SUP": 11
+          "SUP": 10
         },
         "position_wins": {
           "TOP": 8,
@@ -339,7 +339,7 @@
           },
           "SUP": {
             "질리언": 1,
-            "세라핀": 4,
+            "세라핀": 3,
             "마오카이": 2,
             "벨코즈": 1,
             "파이크": 1,
@@ -569,11 +569,11 @@
       "source_type": "NONE",
       "inhouse_stats": {
         "win": 45,
-        "loss": 68,
+        "loss": 67,
         "positions": {
           "TOP": 2,
           "JNG": 2,
-          "MID": 35,
+          "MID": 34,
           "ADC": 2,
           "SUP": 72
         },
@@ -607,7 +607,7 @@
             "소나": 1
           },
           "MID": {
-            "모르가나": 10,
+            "모르가나": 9,
             "멜": 7,
             "아리": 2,
             "럭스": 4,
@@ -645,10 +645,10 @@
       "source_type": "SOLO",
       "inhouse_stats": {
         "win": 63,
-        "loss": 63,
+        "loss": 62,
         "positions": {
           "TOP": 36,
-          "JNG": 34,
+          "JNG": 33,
           "MID": 15,
           "ADC": 36,
           "SUP": 5
@@ -732,7 +732,7 @@
             "신 짜오": 1,
             "케인": 1,
             "제드": 1,
-            "키아나": 2,
+            "키아나": 1,
             "워윅": 1,
             "렉사이": 1,
             "브라이어": 2,
@@ -1187,18 +1187,18 @@
       "mmr": 2119,
       "source_type": "NONE",
       "inhouse_stats": {
-        "win": 36,
+        "win": 35,
         "loss": 33,
         "positions": {
           "TOP": 4,
-          "JNG": 25,
+          "JNG": 24,
           "MID": 9,
           "ADC": 2,
           "SUP": 29
         },
         "position_wins": {
           "TOP": 1,
-          "JNG": 12,
+          "JNG": 11,
           "MID": 6,
           "ADC": 1,
           "SUP": 16
@@ -1225,7 +1225,7 @@
           "JNG": {
             "자크": 4,
             "아무무": 1,
-            "마오카이": 4,
+            "마오카이": 3,
             "쉬바나": 5,
             "워윅": 2,
             "람머스": 1,
@@ -1269,9 +1269,9 @@
       "source_type": "FLEX",
       "inhouse_stats": {
         "win": 34,
-        "loss": 28,
+        "loss": 27,
         "positions": {
-          "TOP": 10,
+          "TOP": 9,
           "JNG": 4,
           "MID": 15,
           "ADC": 31,
@@ -1323,7 +1323,7 @@
             "케일": 1,
             "문도 박사": 2,
             "아트록스": 2,
-            "크산테": 2,
+            "크산테": 1,
             "사일러스": 1,
             "모데카이저": 1
           },
@@ -1389,12 +1389,12 @@
       "source_type": "NONE",
       "inhouse_stats": {
         "win": 1,
-        "loss": 5,
+        "loss": 4,
         "positions": {
           "TOP": 2,
           "JNG": 0,
           "MID": 0,
-          "ADC": 4,
+          "ADC": 3,
           "SUP": 0
         },
         "position_wins": {
@@ -1412,7 +1412,7 @@
           "ADC": {
             "징크스": 1,
             "시비르": 1,
-            "애쉬": 2
+            "애쉬": 1
           }
         }
       },
@@ -1429,19 +1429,19 @@
       "mmr": 1074,
       "source_type": "NONE",
       "inhouse_stats": {
-        "win": 16,
+        "win": 15,
         "loss": 10,
         "positions": {
           "TOP": 0,
           "JNG": 0,
-          "MID": 21,
+          "MID": 20,
           "ADC": 4,
           "SUP": 1
         },
         "position_wins": {
           "TOP": 0,
           "JNG": 0,
-          "MID": 15,
+          "MID": 14,
           "ADC": 1,
           "SUP": 0
         },
@@ -1456,7 +1456,7 @@
             "르블랑": 2,
             "블라디미르": 1,
             "제라스": 3,
-            "로크": 2,
+            "로크": 1,
             "나피리": 1,
             "오리아나": 1,
             "아칼리": 1
