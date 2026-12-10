@@ -680,49 +680,47 @@ def rebuild_inhouse_stats(players: list, matches: list) -> tuple[list, list]:
     return new_players, changes
 
 
+def replay_inhouse_elo(matches: list, puuids) -> tuple[dict, dict]:
+    """경기 기록을 오래된 경기부터 다시 재생해 내전 ELO 변동을 계산 ('ELO 전체 재계산'과 같은 방식).
+    matches는 최신 경기가 앞에 오도록 정렬돼 있어야 한다. puuids에 없는 참가자는 계산에서 뺀다.
+    반환: (플레이어별 최종 변동 {puuid: 누적 변동},
+           플레이어별 경기 기록 {puuid: [(경기, 이번 경기 변동, 누적 변동)]} — 오래된 경기부터)"""
+    delta = {pid: 0 for pid in puuids}
+    history: dict[str, list] = {pid: [] for pid in puuids}
+    for match in reversed(matches):
+        avg = {}
+        for side in ("blue", "red"):
+            mmrs = [1500 + delta[pi["puuid"]] for pi in match.get(f"{side}_team", [])
+                    if pi.get("puuid") in delta]
+            avg[side] = sum(mmrs) / len(mmrs) if mmrs else 1500
+        exp_b = 1 / (1 + 10 ** ((avg["red"] - avg["blue"]) / 400))
+        elo_exp = {"blue": exp_b, "red": 1 - exp_b}
+        winner = match.get("winner", "blue")
+        for side in ("blue", "red"):
+            actual = 1 if side == winner else 0
+            for pi in match.get(f"{side}_team", []):
+                pid = pi.get("puuid")
+                if pid not in delta:
+                    continue
+                d = round(ELO_K * (actual - elo_exp[side]))
+                delta[pid] += d
+                history[pid].append((match, d, delta[pid]))
+    return delta, history
+
+
 def recalculate_all_elo() -> bool:
     """전체 매치 히스토리를 ELO로 재시뮬레이션해 inhouse_delta 재산출"""
     players = load_players()
+    if not players:
+        return False
     player_map = {p["puuid"]: p for p in players}
-
-    # 모든 플레이어 inhouse_delta 초기화
+    final, _ = replay_inhouse_elo(load_matches(), player_map)
     for p in player_map.values():
         solo_mmr = p.get("solo_mmr", calculate_mmr(
             p.get("solo_tier", "UNRANKED"), p.get("solo_rank", ""), p.get("solo_lp", 0), 0, 0
         ))
-        p["inhouse_delta"] = 0
-        p["mmr"] = solo_mmr
-
-    # 오래된 경기부터 순서대로 재생 (경기 시각 최신 우선으로 정렬돼 있으므로 역순)
-    matches = load_matches()
-    for match in reversed(matches):
-        blue = match.get("blue_team", [])
-        red  = match.get("red_team",  [])
-        winner = match.get("winner", "blue")
-
-        b_mmrs = [1500 + player_map[pi["puuid"]].get("inhouse_delta", 0)
-                  for pi in blue if pi["puuid"] in player_map]
-        r_mmrs = [1500 + player_map[pi["puuid"]].get("inhouse_delta", 0)
-                  for pi in red  if pi["puuid"] in player_map]
-        b_avg = sum(b_mmrs) / len(b_mmrs) if b_mmrs else 1500
-        r_avg = sum(r_mmrs) / len(r_mmrs) if r_mmrs else 1500
-        exp_b = 1 / (1 + 10 ** ((r_avg - b_avg) / 400))
-        elo_exp = {"blue": exp_b, "red": 1 - exp_b}
-
-        for side, team in [("blue", blue), ("red", red)]:
-            is_win = side == winner
-            actual = 1 if is_win else 0
-            for pi in team:
-                puuid = pi["puuid"]
-                if puuid not in player_map:
-                    continue
-                p = player_map[puuid]
-                delta = round(ELO_K * (actual - elo_exp[side]))
-                p["inhouse_delta"] += delta
-                solo_mmr = p.get("solo_mmr", calculate_mmr(
-                    p.get("solo_tier", "UNRANKED"), p.get("solo_rank", ""), p.get("solo_lp", 0), 0, 0
-                ))
-                p["mmr"] = max(0, solo_mmr + p["inhouse_delta"])
+        p["inhouse_delta"] = final[p["puuid"]]
+        p["mmr"] = max(0, solo_mmr + p["inhouse_delta"])
 
     return save_players(
         list(player_map.values()),
@@ -1846,6 +1844,10 @@ def show_match_scoreboard(match: dict, highlight_puuid: str = "") -> None:
 MY_MIN_DUO_GAMES = 3    # 듀오(같은 팀) 승률 순위에 넣을 최소 판수
 MY_MIN_OPP_GAMES = 3    # 상대 전적 순위에 넣을 최소 판수
 MY_MIN_LANE_GAMES = 3   # 맞라인 상대 순위에 넣을 최소 판수
+MY_MIN_CHAMP_GAMES = 3  # 상대 챔피언 순위에 넣을 최소 판수
+# 경기 시간 구간 (제목, 이상(분), 미만(분))
+MY_DURATION_BUCKETS = [("25분 미만", 0, 25), ("25~30분", 25, 30), ("30~35분", 30, 35), ("35분 이상", 35, 10**9)]
+MMR_LINE_COLOR = "#257de0"
 MY_RECENT_GAMES = 10    # 최근 경기 흐름에 보여줄 경기 수
 MY_RANK_LIMIT = 5       # 각 순위에 보여줄 인원
 _MY_MEDALS = ["🥇", "🥈", "🥉", "4위", "5위"]
@@ -1873,11 +1875,12 @@ def _match_pid(pi: dict) -> str:
 
 def compute_my_stats(puuid: str, matches: list) -> dict:
     """한 플레이어 기준 경기 통계. matches는 최신 경기가 앞에 오도록 정렬돼 있어야 한다.
-    duo / opp / lane 값은 {상대 식별키: [승, 패]} (승패는 이 플레이어 기준)."""
+    duo / opp / lane 값은 {상대 식별키: [승, 패]}, vs_champ는 {상대 팀 챔피언: [승, 패]} (승패는 이 플레이어 기준)."""
     games: list[dict] = []
     duo: dict[str, list] = {}
     opp: dict[str, list] = {}
     lane: dict[str, list] = {}
+    vs_champ: dict[str, list] = {}
     side_rec = {"blue": [0, 0], "red": [0, 0]}
     pos_cnt: dict[str, int] = {}
     champ_cnt: dict[str, int] = {}
@@ -1914,6 +1917,8 @@ def compute_my_stats(puuid: str, matches: list) -> dict:
             add(opp, pid, win)
             if my_pos and pi.get("position") == my_pos:
                 add(lane, pid, win)
+            if pi.get("champion"):
+                add(vs_champ, pi["champion"], win)
 
     results = [g["win"] for g in games]  # 최신 경기 우선
     cur = 0
@@ -1945,6 +1950,7 @@ def compute_my_stats(puuid: str, matches: list) -> dict:
         "duo": duo,
         "opp": opp,
         "lane": lane,
+        "vs_champ": vs_champ,
     }
 
 
@@ -1959,20 +1965,23 @@ def rank_records(rec: dict, min_games: int, lowest: bool = False,
 
 
 def _my_rank_block(title: str, desc: str, rows: list, names: dict, empty_text: str,
-                   header: tuple = ("플레이어", "전적", "승률"), medals: bool = True) -> None:
+                   header: tuple = ("플레이어", "전적", "승률"), medals: bool = True,
+                   icons: dict | None = None) -> None:
     """나의 통계 순위 목록 (순위 · 닉네임 · 승패 · 승률)
     desc: 제목 아래 한 줄 설명 (무엇을 기준으로 줄 세웠는지)
-    header: 열 제목 (닉네임, 전적, 승률) — 누구 기준 전적인지 드러나게"""
+    header: 열 제목 (닉네임, 전적, 승률) — 누구 기준 전적인지 드러나게
+    icons: {이름: 이미지 URL} (챔피언 순위에서 아이콘 표시용)"""
     st.markdown(f"**{title}**")
     st.caption(desc)
     if not rows:
         st.caption(empty_text)
         return
     head_style = "font-size:0.7rem;color:#94A3B8;white-space:nowrap;"
+    icon_gap = "<span style='width:24px;flex-shrink:0;'></span>" if icons is not None else ""
     body = (
         f"<div style='display:flex;align-items:center;padding:0 0 0.2rem;"
         f"border-bottom:1px solid #E2E8F0;gap:6px;'>"
-        f"<span style='width:28px;flex-shrink:0;'></span>"
+        f"<span style='width:28px;flex-shrink:0;'></span>{icon_gap}"
         f"<span style='flex:1;{head_style}'>{header[0]}</span>"
         f"<span style='{head_style}margin-right:8px;'>{header[1]}</span>"
         f"<span style='{head_style}min-width:48px;text-align:right;'>{header[2]}</span>"
@@ -1981,10 +1990,16 @@ def _my_rank_block(title: str, desc: str, rows: list, names: dict, empty_text: s
     for i, (pid, w, t, wr) in enumerate(rows):
         label = _MY_MEDALS[i] if medals and i < len(_MY_MEDALS) else f"{i + 1}위"
         wr_color = "#16A34A" if wr >= 0.5 else "#DC2626"
+        icon = ""
+        if icons is not None:
+            url = icons.get(pid, "")
+            icon = (f"<span style='width:24px;height:24px;border-radius:50%;flex-shrink:0;"
+                    f"border:1px solid #E2E8F0;"
+                    f"{f'background:url({url}) center/cover no-repeat;' if url else 'background:#F1F5F9;'}'></span>")
         body += (
             f"<div style='display:flex;align-items:center;padding:0.3rem 0;"
             f"border-bottom:1px solid #F1F5F9;gap:6px;'>"
-            f"<span style='font-size:0.82rem;width:28px;flex-shrink:0;'>{label}</span>"
+            f"<span style='font-size:0.82rem;width:28px;flex-shrink:0;'>{label}</span>{icon}"
             f"<span style='flex:1;min-width:0;font-weight:700;font-size:0.88rem;color:#1E293B;"
             f"white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
             f"{html_escape(names.get(pid, pid))}</span>"
@@ -2022,6 +2037,120 @@ def _my_recent_html(games: list, url_map: dict) -> str:
             f"</div>"
         )
     return f"<div style='display:flex;flex-wrap:wrap;gap:4px 2px;'>{chips}</div>"
+
+
+def _fmt_minutes(mins: float) -> str:
+    return f"{int(mins)}분 {round((mins - int(mins)) * 60):02d}초"
+
+
+def _render_mmr_history(player: dict, matches: list, players: list) -> None:
+    """경기마다 내전 MMR이 어떻게 오르내렸는지 선 그래프 (경기 기록을 경기 시각 순으로 다시 계산)"""
+    import altair as alt
+    import pandas as pd
+
+    puuid = player["puuid"]
+    final, hist = replay_inhouse_elo(matches, {p["puuid"] for p in players if p.get("puuid")})
+    games = hist.get(puuid, [])
+    if not games:
+        st.caption("MMR 변화를 그릴 경기가 없습니다.")
+        return
+    solo = player.get("solo_mmr", player.get("mmr", 0))
+    rows = [{"n": 0, "mmr": solo, "date": "첫 경기 전", "champ": "-", "result": "-", "change": "-"}]
+    for i, (m, d, cum) in enumerate(games, start=1):
+        side, entry = next((sd, pi) for sd in ("blue", "red")
+                           for pi in m.get(f"{sd}_team", []) if pi.get("puuid") == puuid)
+        rows.append({
+            "n": i, "mmr": max(0, solo + cum), "date": m.get("date", ""),
+            "champ": entry.get("champion") or "-",
+            "result": "승" if m.get("winner") == side else "패", "change": f"{d:+d}",
+        })
+    df = pd.DataFrame(rows)
+    last_n = len(rows) - 1
+
+    x_scale = alt.Scale(domain=[0, last_n], nice=False)
+    x = alt.X("n:Q", title="경기 순서 (왼쪽이 첫 경기)", scale=x_scale,
+              axis=alt.Axis(format="d", tickMinStep=1, grid=False))
+    y = alt.Y("mmr:Q", title=None, scale=alt.Scale(zero=False, padding=14),
+              axis=alt.Axis(format=",d", tickCount=5, gridColor="#e7e7e7", gridWidth=1))
+    hover = alt.selection_point(fields=["n"], nearest=True, on="pointerover",
+                                empty=False, clear="pointerout")
+    tooltip = [
+        alt.Tooltip("mmr:Q", title="MMR", format=",d"),
+        alt.Tooltip("change:N", title="이번 경기 변동"),
+        alt.Tooltip("result:N", title="결과"),
+        alt.Tooltip("champ:N", title="챔피언"),
+        alt.Tooltip("date:N", title="경기 시각"),
+        alt.Tooltip("n:Q", title="경기 순서"),
+    ]
+    base = alt.Chart(df).encode(x=x, y=y)
+    line = base.mark_line(color=MMR_LINE_COLOR, strokeWidth=2, strokeJoin="round", strokeCap="round")
+    rule = alt.Chart(df).mark_rule(color="#c2c2c2", strokeWidth=1).encode(
+        x=x, opacity=alt.condition(hover, alt.value(1), alt.value(0)))
+    dot = base.mark_point(filled=True, size=90, color=MMR_LINE_COLOR, stroke="white", strokeWidth=2).encode(
+        opacity=alt.condition(hover, alt.value(1), alt.value(0)))
+    end = base.transform_filter(alt.datum.n == last_n)
+    end_dot = end.mark_point(filled=True, size=90, color=MMR_LINE_COLOR, stroke="white", strokeWidth=2, opacity=1)
+    end_label = end.mark_text(align="right", dx=-6, dy=-14, fontSize=12, fontWeight="bold", color="#334155").encode(
+        text=alt.Text("mmr:Q", format=",d"))
+    # 마우스가 어느 경기 근처에 있든 그 경기 정보가 뜨도록 경기마다 보이지 않는 세로 칸을 깔아 둠
+    hit = alt.Chart(df).transform_calculate(x0="datum.n - 0.5", x1="datum.n + 0.5").mark_rect(
+        opacity=0, clip=True).encode(x=alt.X("x0:Q", scale=x_scale), x2="x1:Q", tooltip=tooltip).add_params(hover)
+    chart = (
+        alt.layer(line, rule, dot, end_dot, end_label, hit)
+        .properties(height=260)
+        .configure_view(strokeWidth=0)
+        .configure_axis(labelColor="#666666", titleColor="#666666", domainColor="#c2c2c2",
+                        tickColor="#c2c2c2", labelFontSize=11, titleFontSize=11, titleFontWeight="normal")
+    )
+    st.altair_chart(chart, use_container_width=True, theme=None)
+
+    peak = max(rows[1:], key=lambda r: r["mmr"])
+    low = min(rows[1:], key=lambda r: r["mmr"])
+    st.caption(
+        f"첫 경기 전 {solo:,} → 최근 {rows[-1]['mmr']:,} · "
+        f"최고 {peak['mmr']:,} ({peak['date']}) · 최저 {low['mmr']:,} ({low['date']})"
+    )
+    diff = player.get("inhouse_delta", 0) - final.get(puuid, 0)
+    note = ("※ 현재 솔랭 점수에 경기마다의 내전 MMR 변동을 더해 그렸어요. "
+            "경기 기록을 경기 시각 순서대로 다시 계산한 값이에요.")
+    if diff:
+        note += (f" 지금 내전 MMR({player.get('mmr', 0):,})과 {abs(diff)}점 차이가 나는데, 지난 경기를 나중에 "
+                 "등록해 계산 순서가 달라졌기 때문이에요. 관리자 화면의 'ELO 전체 재계산'을 누르면 같아져요.")
+    st.caption(note)
+    with st.expander("경기별 MMR 표로 보기"):
+        st.dataframe(
+            pd.DataFrame([{
+                "경기 순서": r["n"], "경기 시각": r["date"], "챔피언": r["champ"],
+                "결과": r["result"], "변동": r["change"], "MMR": r["mmr"],
+            } for r in reversed(rows[1:])]),
+            hide_index=True, use_container_width=True, height=280,
+        )
+
+
+def _render_duration_stats(s: dict) -> None:
+    """경기 시간 구간별 승률 (경기 시간이 기록된 경기만)"""
+    timed = [(g, g["match"]["duration"] / 60) for g in s["games"] if g["match"].get("duration")]
+    if not timed:
+        st.caption("경기 시간이 기록된 경기가 아직 없어요. 관리자 페이지에서 '롤 클라이언트 경기 파일'로 "
+                   "등록한 경기부터 집계돼요.")
+        return
+    cards = []
+    for label, lo, hi in MY_DURATION_BUCKETS:
+        bucket = [g for g, mins in timed if lo <= mins < hi]
+        w = sum(1 for g in bucket if g["win"])
+        if bucket:
+            cards.append((label, f"{w / len(bucket) * 100:.0f}%", f"{w}승 {len(bucket) - w}패",
+                          "#16A34A" if w * 2 >= len(bucket) else "#DC2626"))
+        else:
+            cards.append((label, "-", "경기 없음"))
+    st.markdown(stat_cards_html(cards), unsafe_allow_html=True)
+    win_m = [mins for g, mins in timed if g["win"]]
+    loss_m = [mins for g, mins in timed if not g["win"]]
+    avg_txt = " · ".join(
+        f"{label} 평균 {_fmt_minutes(sum(v) / len(v))}"
+        for label, v in (("이긴 경기", win_m), ("진 경기", loss_m)) if v
+    )
+    st.caption(f"※ 경기 시간이 기록된 {len(timed)}경기 기준이에요. (롤 클라이언트 경기 파일로 등록한 경기) {avg_txt}")
 
 
 def render_my_stats(player: dict, matches: list, players: list) -> None:
@@ -2078,6 +2207,11 @@ def render_my_stats(player: dict, matches: list, players: list) -> None:
                 f"(왼쪽이 가장 최근 · 아이콘에 마우스를 올리면 경기 정보)</span></div>",
                 unsafe_allow_html=True)
     st.markdown(_my_recent_html(recent, get_champion_url_map()), unsafe_allow_html=True)
+
+    # ── MMR 변화 ───────────────────────────────────────────────
+    st.markdown("---")
+    st.subheader("📈 MMR 변화")
+    _render_mmr_history(player, matches, players)
 
     # ── 듀오 (같은 팀) ─────────────────────────────────────────
     st.markdown("---")
@@ -2139,6 +2273,29 @@ def render_my_stats(player: dict, matches: list, players: list) -> None:
                        lane_worst, names, short, lane_head, medals=False)
     st.caption(f"※ 같은 포지션으로 {MY_MIN_LANE_GAMES}판 이상 맞붙은 상대만 집계해요. "
                "전적·승률은 내 기준이고, 라인전이 아니라 그 경기의 최종 승패로 계산해요.")
+
+    # ── 상대 챔피언 전적 ───────────────────────────────────────
+    st.markdown("---")
+    st.subheader("🧩 상대 챔피언 전적")
+    champ_hard = rank_records(s["vs_champ"], MY_MIN_CHAMP_GAMES, lowest=True)
+    champ_easy = rank_records(s["vs_champ"], MY_MIN_CHAMP_GAMES, exclude={r[0] for r in champ_hard})
+    short = f"상대 팀에서 {MY_MIN_CHAMP_GAMES}판 이상 만난 챔피언이 부족합니다."
+    champ_head = ("상대 팀 챔피언", "내 전적", "내 승률")
+    url_map = get_champion_url_map()
+    c1, c2 = st.columns(2)
+    with c1:
+        _my_rank_block("😈 상대하기 어려운 챔피언", "이 챔피언이 상대 팀에 있을 때 내 승률이 낮은 순",
+                       champ_hard, {}, short, champ_head, medals=False, icons=url_map)
+    with c2:
+        _my_rank_block("😎 상대하기 쉬운 챔피언", "이 챔피언이 상대 팀에 있을 때 내 승률이 높은 순",
+                       champ_easy, {}, short, champ_head, icons=url_map)
+    st.caption(f"※ 상대 팀에서 {MY_MIN_CHAMP_GAMES}판 이상 만난 챔피언만 집계해요. 전적·승률은 내 기준이에요. "
+               "(맞라인 상대만이 아니라 상대 팀 5명 모두의 챔피언 기준)")
+
+    # ── 경기 시간별 승률 ───────────────────────────────────────
+    st.markdown("---")
+    st.subheader("⏱ 경기 시간별 승률")
+    _render_duration_stats(s)
 
     # ── 기존 상세 정보 ─────────────────────────────────────────
     st.markdown("---")
