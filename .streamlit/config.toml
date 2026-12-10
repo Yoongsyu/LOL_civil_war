@@ -1,0 +1,8 @@
+# 별수호자 테마: Streamlit 기본 강조색(빨강)을 라벤더로, 항상 밝은 테마로 표시
+# (비밀 값은 이 파일이 아니라 secrets.toml에 — secrets.toml은 커밋하지 않음)
+[theme]
+base = "light"
+primaryColor = "#8B5CF6"
+backgroundColor = "#FDFBFF"
+secondaryBackgroundColor = "#F5F0FF"
+textColor = "#1E293B"

@@ -5,6 +5,7 @@ app.py
 """
 
 import json
+import random
 import uuid
 from html import escape as html_escape
 import time
@@ -77,31 +78,53 @@ st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Noto+Sans+KR:wght@300;400;500;700&display=swap');
 
+/* 별수호자 팔레트: 밤하늘 남보라 + 핑크·라벤더 포인트 + 별빛 */
 .stApp {
-    background-color: #F8FAFC;
     color: #1E293B;
     font-family: 'Noto Sans KR', sans-serif;
+    background-color: #140E33 !important;
+    background-image:
+        radial-gradient(1.6px 1.6px at 18px 26px, rgba(255,255,255,0.95) 50%, transparent 55%),
+        radial-gradient(1.2px 1.2px at 120px 80px, rgba(255,255,255,0.75) 50%, transparent 55%),
+        radial-gradient(1.4px 1.4px at 60px 150px, rgba(253,230,138,0.9) 50%, transparent 55%),
+        radial-gradient(2px 2px at 200px 40px, rgba(251,207,232,0.95) 50%, transparent 55%),
+        radial-gradient(1.3px 1.3px at 260px 190px, rgba(255,255,255,0.7) 50%, transparent 55%),
+        radial-gradient(ellipse 60% 45% at 85% 0%, rgba(244,114,182,0.30), transparent 70%),
+        radial-gradient(ellipse 55% 50% at 5% 100%, rgba(125,211,252,0.22), transparent 70%),
+        radial-gradient(ellipse 70% 60% at 50% 55%, rgba(139,92,246,0.20), transparent 75%),
+        linear-gradient(165deg, #140E33 0%, #24165A 45%, #3A1C6B 100%) !important;
+    background-size: 173px 173px, 241px 241px, 211px 211px, 317px 317px, 283px 283px,
+                     100% 100%, 100% 100%, 100% 100%, 100% 100% !important;
+    background-repeat: repeat, repeat, repeat, repeat, repeat,
+                       no-repeat, no-repeat, no-repeat, no-repeat !important;
 }
-.main .block-container {
-    background: rgba(255,255,255,0.95);
-    border-radius: 12px;
+/* 상단 바는 투명하게 → 배경 일러스트가 보이도록 */
+[data-testid="stHeader"] { background: transparent !important; }
+/* 내용 패널: 배경 일러스트 위에 반투명 밝은 패널 */
+.main .block-container, [data-testid="stMainBlockContainer"] {
+    background: rgba(253,251,255,0.97);
+    border: 1px solid rgba(196,181,253,0.55);
+    border-radius: 16px;
     padding: 1.2rem 2rem 2rem !important;
-    max-width: 1200px;
-    box-shadow: 0 4px 24px rgba(15,23,42,0.06);
+    max-width: min(1400px, calc(100% - 4rem)) !important;
+    margin: 3.75rem auto 3rem !important;
+    box-shadow: 0 14px 44px rgba(20,14,51,0.55), 0 0 32px rgba(244,114,182,0.12);
 }
+/* 상단 배너 (별수호자 스킨 일러스트) */
+.lcw-hero { min-height: 230px; padding: 1.6rem 2.2rem; }
 h2, h3 {
-    font-family: 'Cinzel', serif !important;
-    color: #334155 !important;
+    font-family: 'Cinzel', 'Noto Sans KR', sans-serif !important;
+    color: #4C1D95 !important;
     letter-spacing: 2px;
 }
 .stTabs [data-baseweb="tab-list"] {
-    background: rgba(255,255,255,0.7);
-    border-bottom: 2px solid rgba(51,65,85,0.15);
+    background: transparent;
+    border-bottom: 2px solid rgba(196,181,253,0.45);
     gap: 0;
 }
 .stTabs [data-baseweb="tab"] {
-    color: #64748B !important;
-    font-family: 'Cinzel', serif;
+    color: #6B5B95 !important;
+    font-family: 'Cinzel', 'Noto Sans KR', sans-serif;
     font-size: 0.8rem;
     letter-spacing: 1.5px;
     text-transform: uppercase;
@@ -111,11 +134,15 @@ h2, h3 {
     background: transparent !important;
     transition: all 0.2s;
 }
-.stTabs [data-baseweb="tab"]:hover { color: #0F172A !important; }
+.stTabs [data-baseweb="tab"]:hover { color: #6D28D9 !important; }
 .stTabs [aria-selected="true"] {
-    color: #0F172A !important;
-    border-bottom: 3px solid #3B82F6 !important;
-    background: rgba(59,130,246,0.05) !important;
+    color: #5B21B6 !important;
+    font-weight: 700;
+    background: linear-gradient(180deg, rgba(244,114,182,0.0) 0%, rgba(167,139,250,0.14) 100%) !important;
+}
+.stTabs [data-baseweb="tab-highlight"] {
+    background: linear-gradient(90deg, #F472B6, #8B5CF6) !important;
+    height: 3px !important;
 }
 .stTabs [data-baseweb="tab-panel"] { background: transparent; padding-top: 1rem; }
 .stButton > button {
@@ -130,20 +157,20 @@ h2, h3 {
     box-shadow: 0 1px 3px rgba(15,23,42,0.05);
 }
 .stButton > button:hover {
-    background: #F8FAFC;
-    border-color: #CBD5E1;
-    box-shadow: 0 2px 6px rgba(15,23,42,0.1);
+    background: #FAF5FF;
+    border-color: #C4B5FD;
+    box-shadow: 0 2px 8px rgba(139,92,246,0.15);
 }
 .stButton > button[kind="primary"] {
-    background: linear-gradient(180deg, #3B82F6 0%, #2563EB 100%);
+    background: linear-gradient(135deg, #EC4899 0%, #8B5CF6 100%);
     color: #FFFFFF !important;
     font-weight: 700;
     border: none;
-    box-shadow: 0 4px 12px rgba(37,99,235,0.3);
+    box-shadow: 0 4px 14px rgba(139,92,246,0.35);
 }
 .stButton > button[kind="primary"]:hover {
-    background: linear-gradient(180deg, #60A5FA 0%, #3B82F6 100%);
-    box-shadow: 0 6px 16px rgba(37,99,235,0.4);
+    background: linear-gradient(135deg, #F472B6 0%, #A78BFA 100%);
+    box-shadow: 0 6px 18px rgba(236,72,153,0.4);
 }
 .stTextInput input, .stNumberInput input {
     background: #FFFFFF !important;
@@ -152,8 +179,8 @@ h2, h3 {
     border-radius: 6px !important;
 }
 .stTextInput input:focus, .stNumberInput input:focus {
-    border-color: #3B82F6 !important;
-    box-shadow: 0 0 0 2px rgba(59,130,246,0.2) !important;
+    border-color: #A78BFA !important;
+    box-shadow: 0 0 0 2px rgba(167,139,250,0.25) !important;
 }
 .stTextInput input::placeholder { color: #94A3B8 !important; }
 .stSelectbox > div > div {
@@ -162,50 +189,50 @@ h2, h3 {
     border-radius: 6px !important;
     color: #1E293B !important;
 }
-.stSelectbox > div > div:focus-within { border-color: #3B82F6 !important; }
+.stSelectbox > div > div:focus-within { border-color: #A78BFA !important; }
 [data-baseweb="popover"] { background: #FFFFFF !important; border: 1px solid #E2E8F0 !important; }
 [data-baseweb="menu"]    { background: #FFFFFF !important; }
 [data-baseweb="option"]  { background: #FFFFFF !important; color: #334155 !important; }
 [data-baseweb="option"]:hover, [data-baseweb="option"][aria-selected="true"] {
-    background: #F1F5F9 !important; color: #0F172A !important;
+    background: #F5F0FF !important; color: #4C1D95 !important;
 }
-.stSlider [data-baseweb="slider"] div[role="slider"] { background: #3B82F6 !important; border: 2px solid #FFFFFF !important; }
-.stSlider [data-testid="stSliderTrackActive"] { background: #93C5FD !important; }
+.stSlider [data-baseweb="slider"] div[role="slider"] { background: #8B5CF6 !important; border: 2px solid #FFFFFF !important; }
+.stSlider [data-testid="stSliderTrackActive"] { background: #C4B5FD !important; }
 .stRadio label { color: #334155 !important; }
 .stRadio [data-baseweb="radio"] div { border-color: #CBD5E1 !important; }
-.stRadio [aria-checked="true"] div { background: #3B82F6 !important; border-color: #3B82F6 !important; }
+.stRadio [aria-checked="true"] div { background: #8B5CF6 !important; border-color: #8B5CF6 !important; }
 .stCheckbox label { color: #334155 !important; }
 .stCheckbox [data-baseweb="checkbox"] div { border-color: #CBD5E1 !important; background: #FFFFFF !important; }
-.stCheckbox [aria-checked="true"] div { background: #3B82F6 !important; border-color: #3B82F6 !important; }
-.stExpander { border: 1px solid #E2E8F0 !important; border-radius: 6px !important; background: #F8FAFC !important; }
-.stExpander summary { color: #475569 !important; font-size: 0.85rem; }
-.stExpander summary:hover { color: #0F172A !important; }
+.stCheckbox [aria-checked="true"] div { background: #8B5CF6 !important; border-color: #8B5CF6 !important; }
+.stExpander { border: 1px solid #EDE4FB !important; border-radius: 8px !important; background: #FCFAFF !important; }
+.stExpander summary { color: #5B4A86 !important; font-size: 0.85rem; }
+.stExpander summary:hover { color: #6D28D9 !important; }
 div[data-testid="stNotification"] {
-    background: #F8FAFC !important;
-    border: 1px solid #E2E8F0 !important;
-    border-left: 3px solid #3B82F6 !important;
+    background: #FCFAFF !important;
+    border: 1px solid #EDE4FB !important;
+    border-left: 3px solid #A78BFA !important;
     color: #1E293B !important;
     border-radius: 6px !important;
 }
-hr { border-color: #E2E8F0 !important; margin: 1em 0; }
+hr { border-color: #EDE4FB !important; margin: 1em 0; }
 p, span, label, .stMarkdown { color: #334155; }
 .stCaption, small { color: #64748B !important; font-size: 0.78rem; }
 .stDataFrame { border: 1px solid #E2E8F0; border-radius: 6px; }
 .stDataFrame thead tr th {
-    background: #F1F5F9 !important; color: #334155 !important;
-    font-family: 'Cinzel', serif; font-size: 0.76rem; letter-spacing: 1px;
+    background: #F5F0FF !important; color: #4C1D95 !important;
+    font-family: 'Cinzel', 'Noto Sans KR', sans-serif; font-size: 0.76rem; letter-spacing: 1px;
     border-bottom: 1px solid #E2E8F0 !important;
 }
 .stDataFrame tbody tr td { background: #FFFFFF !important; color: #1E293B !important; }
 .stDataFrame tbody tr:hover td { background: #F8FAFC !important; }
 ::-webkit-scrollbar { width: 5px; height: 5px; }
 ::-webkit-scrollbar-track { background: #F1F5F9; }
-::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+::-webkit-scrollbar-thumb { background: #D8CCF5; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #A78BFA; }
 
 /* 플레이어 목록 테이블 테두리를 위한 커스텀 스타일 */
 div[data-testid="stVerticalBlockBorderWrapper"] {
-    border: 1px solid #E2E8F0 !important;
+    border: 1px solid #EDE4FB !important;
     border-radius: 8px !important;
     background: #FFFFFF !important;
     padding: 1rem !important;
@@ -215,10 +242,13 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 
 /* ── 모바일 반응형 ── */
 @media (max-width: 768px) {
-    .main .block-container {
+    .main .block-container, [data-testid="stMainBlockContainer"] {
         padding: 0.6rem 0.8rem 1.5rem !important;
-        max-width: 100% !important;
+        max-width: calc(100% - 1rem) !important;
+        margin: 3.25rem auto 1.5rem !important;
     }
+    .lcw-hero { min-height: 150px !important; padding: 1rem 1.1rem 1.8rem !important; }
+    .lcw-hero-credit { font-size: 0.6rem !important; right: 8px !important; bottom: 6px !important; padding: 1px 7px !important; }
     /* 컬럼 자동 줄바꿈 */
     [data-testid="stHorizontalBlock"] {
         flex-wrap: wrap !important;
@@ -258,16 +288,53 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 </style>
 """, unsafe_allow_html=True)
 
+# ─── 상단 배너: 접속할 때마다 랜덤 별수호자 스킨 일러스트 (Riot Data Dragon) ─────
+SPLASH_URL = "https://ddragon.leagueoflegends.com/cdn/img/champion/splash/{}_{}.jpg"
+# (Data Dragon 영문 챔피언 ID, 스킨 번호, 스킨 이름) — 2026-12 기준 별 수호자 기본·프레스티지 스킨
+SG_SKINS = [
+    ("Ahri", 14, "별 수호자 아리"), ("Akali", 61, "별 수호자 아칼리"), ("Ekko", 45, "별 수호자 에코"),
+    ("Ekko", 46, "프레스티지 별 수호자 에코"), ("Ezreal", 18, "별 수호자 이즈리얼"),
+    ("Janna", 7, "별 수호자 잔나"), ("Jinx", 4, "별 수호자 징크스"), ("Kaisa", 40, "별 수호자 카이사"),
+    ("Lulu", 6, "별 수호자 룰루"), ("Lux", 6, "별 수호자 럭스"), ("MissFortune", 15, "별 수호자 미스 포츈"),
+    ("Neeko", 10, "별 수호자 니코"), ("Neeko", 11, "프레스티지 별 수호자 니코"), ("Nilah", 1, "별 수호자 닐라"),
+    ("Orianna", 29, "별 수호자 오리아나"), ("Poppy", 7, "별 수호자 뽀삐"), ("Quinn", 14, "별 수호자 퀸"),
+    ("Rakan", 5, "별 수호자 라칸"), ("Rakan", 36, "구원받은 별 수호자 라칸"), ("Rell", 10, "별 수호자 렐"),
+    ("Senna", 46, "별 수호자 세나"), ("Seraphine", 34, "별 수호자 세라핀"), ("Sona", 35, "별 수호자 소나"),
+    ("Soraka", 7, "별 수호자 소라카"), ("Soraka", 17, "프레스티지 별 수호자 소라카"),
+    ("Syndra", 6, "별 수호자 신드라"), ("Syndra", 34, "프레스티지 별 수호자 신드라"),
+    ("Taliyah", 11, "별 수호자 탈리야"), ("Xayah", 4, "별 수호자 자야"),
+    ("Xayah", 38, "구원받은 별 수호자 자야"), ("Zoe", 9, "별 수호자 조이"),
+]
+if "hero_skin" not in st.session_state:  # 세션(접속)마다 한 번만 뽑음 → 새로고침하면 바뀜
+    st.session_state.hero_skin = random.choice(SG_SKINS)
+HERO_SKIN = st.session_state.hero_skin
+_hero_url = SPLASH_URL.format(HERO_SKIN[0], HERO_SKIN[1])
+
 # ─── 타이틀 배너 ──────────────────────────────────────────────────
-st.html("""
-<div style="text-align:center; padding:1.6rem 0 1.1rem; border-bottom:1px solid #E2E8F0; margin-bottom:0.5rem;">
-    <div style="font-family:'Cinzel',serif; font-size:2.1rem; font-weight:700; color:#1E293B; letter-spacing:8px; text-transform:uppercase; text-shadow:0 2px 8px rgba(15,23,42,0.1);">
-        ✦ &nbsp; 내전 관리 시스템 &nbsp; ✦
+# 제목이 있는 왼쪽만 살짝 어둡게, 나머지는 스킨 일러스트가 그대로 보이도록
+_hero_bg = ("linear-gradient(90deg, rgba(20,14,51,0.80) 0%, rgba(20,14,51,0.45) 32%, rgba(20,14,51,0) 58%), "
+            f"url('{_hero_url}') center 22% / cover no-repeat, #24165A")
+_sparkles = "".join(
+    f"<span style=\"position:absolute; left:{x}%; top:{y}%; font-size:{sz}rem; color:{c}; opacity:0.85; "
+    f"text-shadow:0 0 8px {c};\">✦</span>"
+    for x, y, sz, c in ((3, 14, 0.8, "#FBCFE8"), (36, 20, 0.55, "#FDE68A"), (30, 78, 0.7, "#C4B5FD"))
+)
+st.html(f"""
+<div class="lcw-hero" style="position:relative; border-radius:14px; overflow:hidden; background:{_hero_bg};
+     display:flex; flex-direction:column; justify-content:center; margin-bottom:0.6rem;
+     border:1px solid rgba(244,114,182,0.55);
+     box-shadow:0 0 0 1px rgba(139,92,246,0.25), 0 8px 30px rgba(139,92,246,0.25);">
+    {_sparkles}
+    <div style="font-family:'Cinzel','Noto Sans KR',sans-serif; font-size:2.1rem; font-weight:700; color:#FFFFFF; letter-spacing:6px; text-shadow:0 0 14px rgba(244,114,182,0.8), 0 2px 8px rgba(0,0,0,0.55);">
+        ✦ 내전 관리 시스템 ✦
     </div>
-    <div style="font-family:'Noto Sans KR',sans-serif; font-size:0.72rem; color:#64748B; letter-spacing:5px; margin-top:0.4rem;">
+    <div style="font-family:'Noto Sans KR',sans-serif; font-size:0.72rem; color:#FBCFE8; letter-spacing:5px; margin-top:0.45rem; text-shadow:0 1px 6px rgba(0,0,0,0.7);">
         LEAGUE OF LEGENDS &nbsp;·&nbsp; CUSTOM MATCH SYSTEM
     </div>
-    <div style="width:50%; height:1px; margin:0.7rem auto 0; background:linear-gradient(90deg,transparent,#CBD5E1,#94A3B8,#CBD5E1,transparent);"></div>
+    <div style="width:200px; max-width:60%; height:2px; margin-top:0.8rem; border-radius:2px; background:linear-gradient(90deg,#F472B6,#A78BFA,transparent);"></div>
+    <div class="lcw-hero-credit" style="position:absolute; right:12px; bottom:10px; font-family:'Noto Sans KR',sans-serif; font-size:0.7rem; color:#FFFFFF; background:rgba(20,14,51,0.55); border:1px solid rgba(244,114,182,0.45); border-radius:999px; padding:2px 10px;">
+        ✦ {html_escape(HERO_SKIN[2])}
+    </div>
 </div>
 """)
 
@@ -4478,3 +4545,18 @@ with tab4:
         st.subheader("포지션별 승률 BOTTOM 3 챔피언")
         _render_pos_champ_rank(lowest=True)
         st.caption(f"※ {MIN_POS_GAMES}판 이상 플레이한 챔피언만 집계")
+
+
+# ══════════════════════════════════════════════════════════════════
+# 하단 고지 (Riot Developer Portal 정책: 제품에 고지문을 잘 보이게 표시)
+# ══════════════════════════════════════════════════════════════════
+st.markdown("---")
+st.caption(f"✦ 배너 일러스트: {HERO_SKIN[2]} (Riot Games Data Dragon) · 새로고침하면 다른 별 수호자로 바뀌어요")
+st.markdown(
+    "<div style='font-size:0.7rem;color:#94A3B8;line-height:1.5;'>"
+    "LoL 내전 관리 isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games "
+    "or anyone officially involved in producing or managing Riot Games properties. "
+    "Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc."
+    "</div>",
+    unsafe_allow_html=True,
+)

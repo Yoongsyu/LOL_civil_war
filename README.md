@@ -59,6 +59,12 @@
 - 승률 순위는 3판 이상 만난 플레이어만 집계합니다. (`MY_MIN_DUO_GAMES`, `MY_MIN_OPP_GAMES`, `MY_MIN_LANE_GAMES`로 조정)
 - 아래에 기존 상세 정보(포지션별·챔피언별 승률, 세부 지표)도 함께 보여줍니다.
 
+### 6. 화면 테마 (별 수호자)
+- 상단 배너에 별 수호자 스킨 일러스트(Riot Data Dragon) 31종 중 하나를 랜덤으로 보여줍니다. 새로고침하면 다른 별 수호자로 바뀝니다.
+- 페이지 배경은 이미지 없이 CSS로 그린 별이 뜬 밤하늘이고, 내용은 밝은 라벤더 패널 위에 표시합니다. 강조색은 분홍·보라입니다.
+- `.streamlit/config.toml`에서 Streamlit 기본 강조색을 라벤더로 바꾸고, 항상 밝은 테마로 표시하도록 고정합니다. (비밀 값은 이 파일이 아니라 `secrets.toml`에 두며, `secrets.toml`은 커밋하지 않습니다.)
+- Riot Developer Portal 정책에 따라 페이지 맨 아래에 Riot Games 고지문을 표시합니다. Riot 로고는 사용하지 않습니다.
+
 ## 📊 데이터 구조 (JSON)
 
 ### `data/players.json`
