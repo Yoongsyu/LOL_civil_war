@@ -6,7 +6,7 @@ balancer.py
 """
 
 import random
-from itertools import combinations, permutations
+from itertools import permutations
 
 POSITIONS = ["TOP", "JNG", "MID", "ADC", "SUP"]
 
@@ -16,15 +16,16 @@ POSITIONS = ["TOP", "JNG", "MID", "ADC", "SUP"]
 def find_balanced_teams(
     players: list,
     tolerance: int = 100,
-    fixed_blue: list = None,
-    fixed_red: list = None,
+    groups: list = None,
 ) -> dict:
     """
     10명의 플레이어에서 MMR 합 차이가 최소 + tolerance 이내인
     5:5 조합 중 하나를 무작위로 선택하여 반환.
 
-    fixed_blue / fixed_red: 특정 팀으로 미리 고정할 플레이어 목록.
-    고정 인원을 제외한 나머지에서만 조합을 탐색한다.
+    groups: 같은 팀으로 묶여야 하는 플레이어들의 그룹 목록 (예: [[a, b], [c, d]]).
+    그룹에 속한 인원은 항상 같은 팀에 배정되지만, 그 팀이 블루/레드 중
+    어느 쪽이 될지는 고정하지 않고 밸런스에 따라 자동으로 정해진다.
+    그룹에 속하지 않은 플레이어는 개별적으로 자유롭게 배정된다.
 
     반환 형태:
     {
@@ -38,35 +39,36 @@ def find_balanced_teams(
     if len(players) != 10:
         raise ValueError(f"정확히 10명의 플레이어가 필요합니다. (현재 {len(players)}명)")
 
-    fixed_blue = fixed_blue or []
-    fixed_red  = fixed_red  or []
+    groups = groups or []
 
-    if len(fixed_blue) > 5 or len(fixed_red) > 5:
-        raise ValueError("고정 인원이 한 팀 최대 5명을 초과합니다.")
+    grouped_puuids = set()
+    units = []
+    for g in groups:
+        if not g:
+            continue
+        if len(g) > 5:
+            raise ValueError("한 그룹의 인원이 5명을 초과할 수 없습니다.")
+        units.append(g)
+        grouped_puuids.update(p["puuid"] for p in g)
 
-    fixed_blue_puuids = {p["puuid"] for p in fixed_blue}
-    fixed_red_puuids  = {p["puuid"] for p in fixed_red}
-    free = [p for p in players
-            if p["puuid"] not in fixed_blue_puuids | fixed_red_puuids]
+    for p in players:
+        if p["puuid"] not in grouped_puuids:
+            units.append([p])
 
-    need_blue = 5 - len(fixed_blue)
-    need_red  = 5 - len(fixed_red)
-
-    if need_blue + need_red != len(free):
-        raise ValueError("고정 인원과 자유 인원 수가 맞지 않습니다.")
-
-    all_combos = list(combinations(range(len(free)), need_blue))
+    n = len(units)
+    unit_sizes = [len(u) for u in units]
 
     best_diff = float("inf")
     candidates = []
 
-    for combo in all_combos:
-        combo_set = set(combo)
-        blue_free = [free[i] for i in combo]
-        red_free  = [free[i] for i in range(len(free)) if i not in combo_set]
+    for mask in range(1 << n):
+        size = sum(unit_sizes[i] for i in range(n) if mask & (1 << i))
+        if size != 5:
+            continue
 
-        blue_team = fixed_blue + blue_free
-        red_team  = fixed_red  + red_free
+        blue_team, red_team = [], []
+        for i in range(n):
+            (blue_team if mask & (1 << i) else red_team).extend(units[i])
 
         blue_mmr = sum(int(p["mmr"]) for p in blue_team)
         red_mmr  = sum(int(p["mmr"]) for p in red_team)
@@ -77,6 +79,9 @@ def find_balanced_teams(
             candidates = [(blue_team, red_team, blue_mmr, red_mmr, diff)]
         elif diff <= best_diff + tolerance:
             candidates.append((blue_team, red_team, blue_mmr, red_mmr, diff))
+
+    if not candidates:
+        raise ValueError("그룹 구성으로는 5:5 팀을 만들 수 없습니다. 그룹을 다시 확인해주세요.")
 
     chosen = random.choice(candidates)
     blue, red, blue_mmr, red_mmr, diff = chosen
@@ -122,8 +127,7 @@ def _best_position_assignment(team: list) -> dict:
 def find_balanced_teams_with_positions(
     players: list,
     tolerance: int = 100,
-    fixed_blue: list = None,
-    fixed_red: list = None,
+    groups: list = None,
 ) -> dict:
     """
     MMR 기반 밸런스 팀 구성 후, 각 팀 내부에서 포지션 최적화까지 적용.
@@ -139,8 +143,7 @@ def find_balanced_teams_with_positions(
         "red_positions":  {name: position, ...},
     }
     """
-    result = find_balanced_teams(players, tolerance,
-                                 fixed_blue=fixed_blue, fixed_red=fixed_red)
+    result = find_balanced_teams(players, tolerance, groups=groups)
 
     blue_positions = _best_position_assignment(result["blue"])
     red_positions  = _best_position_assignment(result["red"])

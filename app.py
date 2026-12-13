@@ -2847,30 +2847,33 @@ with tab1:
         else:
             # ── 팀 고정 설정 ─────────────────────────────────
             with st.expander("🔒 팀 고정 설정 (선택 사항)"):
-                st.caption("특정 플레이어를 같은 팀으로 묶으려면 팀을 지정하세요. 지정하지 않은 플레이어는 자동 배정됩니다.")
-                fix_assigns = {}  # puuid → "blue" | "red"
+                st.caption("같은 팀이 되어야 하는 플레이어들에게 같은 그룹을 지정하세요. 묶인 그룹이 블루팀이 될지 레드팀이 될지는 밸런스에 따라 자동으로 정해집니다.")
+                GROUP_OPTIONS = ["자동", "그룹 A", "그룹 B", "그룹 C", "그룹 D", "그룹 E"]
+                group_assigns = {}  # puuid → "A".."E"
                 left_col, right_col = st.columns(2)
                 for idx, p in enumerate(selected_players):
                     label = f"{p['name']}#{p.get('tag', '')}"
                     with (left_col if idx % 2 == 0 else right_col):
-                        val = st.radio(
+                        val = st.selectbox(
                             label,
-                            ["자동", "🔵 블루팀", "🔴 레드팀"],
-                            horizontal=True,
+                            GROUP_OPTIONS,
                             key=f"fix_{p['puuid']}_{st.session_state.chk_reset_count}",
                         )
-                        if val == "🔵 블루팀":
-                            fix_assigns[p["puuid"]] = "blue"
-                        elif val == "🔴 레드팀":
-                            fix_assigns[p["puuid"]] = "red"
+                        if val != "자동":
+                            group_assigns[p["puuid"]] = val[-1]
 
-            fixed_blue_sel = [p for p in selected_players if fix_assigns.get(p["puuid"]) == "blue"]
-            fixed_red_sel  = [p for p in selected_players if fix_assigns.get(p["puuid"]) == "red"]
+            groups_map = {}
+            for p in selected_players:
+                g = group_assigns.get(p["puuid"])
+                if g:
+                    groups_map.setdefault(g, []).append(p)
+            groups_sel = list(groups_map.values())
+
             fix_err = None
-            if len(fixed_blue_sel) > 5:
-                fix_err = f"블루팀 고정 인원이 {len(fixed_blue_sel)}명입니다. 5명 이하로 설정해주세요."
-            elif len(fixed_red_sel) > 5:
-                fix_err = f"레드팀 고정 인원이 {len(fixed_red_sel)}명입니다. 5명 이하로 설정해주세요."
+            for g_label, members in groups_map.items():
+                if len(members) > 5:
+                    fix_err = f"그룹 {g_label}의 인원이 {len(members)}명입니다. 5명 이하로 설정해주세요."
+                    break
             if fix_err:
                 st.error(fix_err)
 
@@ -2882,32 +2885,35 @@ with tab1:
                 else:
                     target_players = selected_players
 
-                # 고정 플레이어를 target_players 기준으로 재구성 (MMR 변환 반영)
+                # 그룹 멤버를 target_players 기준으로 재구성 (MMR 변환 반영)
                 target_map = {p["puuid"]: p for p in target_players}
-                fixed_blue_t = [target_map[p["puuid"]] for p in fixed_blue_sel]
-                fixed_red_t  = [target_map[p["puuid"]] for p in fixed_red_sel]
+                groups_t = [[target_map[p["puuid"]] for p in grp] for grp in groups_sel]
 
                 with col_btn1:
                     if st.button("⚡ 팀 구성하기", type="primary", use_container_width=True):
-                        result = find_balanced_teams(
-                            target_players, tolerance=tolerance,
-                            fixed_blue=fixed_blue_t, fixed_red=fixed_red_t,
-                        )
-                        st.session_state.team_result = (
-                            "random", result, selected_players, tolerance,
-                            mmr_mode_key, fix_assigns,
-                        )
+                        try:
+                            result = find_balanced_teams(
+                                target_players, tolerance=tolerance, groups=groups_t,
+                            )
+                            st.session_state.team_result = (
+                                "random", result, selected_players, tolerance,
+                                mmr_mode_key, group_assigns,
+                            )
+                        except ValueError as e:
+                            st.error(str(e))
 
                 with col_btn2:
                     if st.button("📌 고정 포지션 팀 구성하기", use_container_width=True):
-                        result = find_balanced_teams_with_positions(
-                            target_players, tolerance=tolerance,
-                            fixed_blue=fixed_blue_t, fixed_red=fixed_red_t,
-                        )
-                        st.session_state.team_result = (
-                            "position", result, selected_players, tolerance,
-                            mmr_mode_key, fix_assigns,
-                        )
+                        try:
+                            result = find_balanced_teams_with_positions(
+                                target_players, tolerance=tolerance, groups=groups_t,
+                            )
+                            st.session_state.team_result = (
+                                "position", result, selected_players, tolerance,
+                                mmr_mode_key, group_assigns,
+                            )
+                        except ValueError as e:
+                            st.error(str(e))
 
         # 팀 구성 결과 표시
         if st.session_state.team_result:
@@ -2924,9 +2930,9 @@ with tab1:
                 "inhouse":  "🏆 내전 성적만 기준",
             }
             caption_parts = [mode_labels.get(saved_mode_key, "📊 내전 성적 반영 기준")]
-            n_fix = sum(1 for v in saved_fix.values() if v in ("blue", "red"))
-            if n_fix:
-                caption_parts.append(f"🔒 {n_fix}명 팀 고정 적용")
+            n_groups = len(set(saved_fix.values())) if saved_fix else 0
+            if n_groups:
+                caption_parts.append(f"🔒 {n_groups}개 그룹({len(saved_fix)}명) 팀 고정 적용")
             st.caption("  |  ".join(caption_parts))
 
             show_team_result(result, with_positions=(mode == "position"))
@@ -2939,17 +2945,23 @@ with tab1:
                 else:
                     t = saved_players
                 t_map = {p["puuid"]: p for p in t}
-                fb = [t_map[pu] for pu, v in saved_fix.items() if v == "blue" and pu in t_map]
-                fr = [t_map[pu] for pu, v in saved_fix.items() if v == "red"  and pu in t_map]
-                if mode == "position":
-                    new_result = find_balanced_teams_with_positions(
-                        t, tolerance=saved_tol, fixed_blue=fb, fixed_red=fr)
-                else:
-                    new_result = find_balanced_teams(
-                        t, tolerance=saved_tol, fixed_blue=fb, fixed_red=fr)
-                st.session_state.team_result = (
-                    mode, new_result, saved_players, saved_tol, saved_mode_key, saved_fix)
-                st.rerun()
+                regroup = {}
+                for pu, g in saved_fix.items():
+                    if pu in t_map:
+                        regroup.setdefault(g, []).append(t_map[pu])
+                groups_t2 = list(regroup.values())
+                try:
+                    if mode == "position":
+                        new_result = find_balanced_teams_with_positions(
+                            t, tolerance=saved_tol, groups=groups_t2)
+                    else:
+                        new_result = find_balanced_teams(
+                            t, tolerance=saved_tol, groups=groups_t2)
+                    st.session_state.team_result = (
+                        mode, new_result, saved_players, saved_tol, saved_mode_key, saved_fix)
+                    st.rerun()
+                except ValueError as e:
+                    st.error(str(e))
 
 
 # ══════════════════════════════════════════════════════════════════
