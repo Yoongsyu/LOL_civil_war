@@ -2899,7 +2899,7 @@ with tab1:
                                 "random", result, selected_players, tolerance,
                                 mmr_mode_key, group_assigns,
                             )
-                        except ValueError as e:
+                        except Exception as e:
                             st.error(str(e))
 
                 with col_btn2:
@@ -2912,7 +2912,7 @@ with tab1:
                                 "position", result, selected_players, tolerance,
                                 mmr_mode_key, group_assigns,
                             )
-                        except ValueError as e:
+                        except Exception as e:
                             st.error(str(e))
 
         # 팀 구성 결과 표시
@@ -2960,7 +2960,7 @@ with tab1:
                     st.session_state.team_result = (
                         mode, new_result, saved_players, saved_tol, saved_mode_key, saved_fix)
                     st.rerun()
-                except ValueError as e:
+                except Exception as e:
                     st.error(str(e))
 
 

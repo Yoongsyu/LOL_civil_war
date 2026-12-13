@@ -39,6 +39,9 @@ def find_balanced_teams(
     if len(players) != 10:
         raise ValueError(f"정확히 10명의 플레이어가 필요합니다. (현재 {len(players)}명)")
 
+    if len({p["puuid"] for p in players}) != len(players):
+        raise ValueError("중복된 플레이어가 선택되었습니다.")
+
     groups = groups or []
 
     grouped_puuids = set()
@@ -58,6 +61,12 @@ def find_balanced_teams(
     n = len(units)
     unit_sizes = [len(u) for u in units]
 
+    def _mmr(p):
+        try:
+            return int(p["mmr"])
+        except (TypeError, ValueError, KeyError):
+            raise ValueError(f"'{p.get('name', '?')}'의 MMR 데이터가 올바르지 않습니다.")
+
     best_diff = float("inf")
     candidates = []
 
@@ -70,8 +79,8 @@ def find_balanced_teams(
         for i in range(n):
             (blue_team if mask & (1 << i) else red_team).extend(units[i])
 
-        blue_mmr = sum(int(p["mmr"]) for p in blue_team)
-        red_mmr  = sum(int(p["mmr"]) for p in red_team)
+        blue_mmr = sum(_mmr(p) for p in blue_team)
+        red_mmr  = sum(_mmr(p) for p in red_team)
         diff = abs(blue_mmr - red_mmr)
 
         if diff < best_diff:
