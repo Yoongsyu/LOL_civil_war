@@ -1,8 +1,15 @@
-# 별수호자 테마: Streamlit 기본 강조색(빨강)을 라벤더로, 항상 밝은 테마로 표시
+# 크리스마스 테마: 강조색을 짙은 크리스마스 빨강으로, 항상 밝은 테마로 표시
 # (비밀 값은 이 파일이 아니라 secrets.toml에 — secrets.toml은 커밋하지 않음)
+# 테마를 바꿀 때는 app.py의 THEME = ... 줄과 함께 아래 색도 바꿈
 [theme]
 base = "light"
-primaryColor = "#8B5CF6"
-backgroundColor = "#FDFBFF"
-secondaryBackgroundColor = "#F5F0FF"
+primaryColor = "#B91C1C"
+backgroundColor = "#FFFDF8"
+secondaryBackgroundColor = "#FBF3E4"
 textColor = "#1E293B"
+
+# 별 수호자 테마 (2026-12-11 ~ 12-17 사용) — 다시 쓰려면 위 네 줄을 아래 값으로 바꿈
+# primaryColor = "#8B5CF6"
+# backgroundColor = "#FDFBFF"
+# secondaryBackgroundColor = "#F5F0FF"
+# textColor = "#1E293B"

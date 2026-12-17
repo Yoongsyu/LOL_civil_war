@@ -84,59 +84,335 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# ─── 별수호자 테마 CSS ────────────────────────────────────────────
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Noto+Sans+KR:wght@300;400;500;700&display=swap');
+# ─── 화면 테마 ────────────────────────────────────────────────────
+# 시즌마다 바꿔 쓰는 부분(페이지 배경·강조색·상단 배너 스킨)을 테마 하나로 모아 둠.
+# 테마를 바꾸려면: 아래 THEME = ... 줄을 바꾸고, .streamlit/config.toml 의 색도 그 테마 값으로 바꿈
+SPLASH_URL = "https://ddragon.leagueoflegends.com/cdn/img/champion/splash/{}_{}.jpg"
 
-/* 별수호자 팔레트: 밤하늘 남보라 + 핑크·라벤더 포인트 + 별빛 */
+# 크리스마스(눈맞이 축제) 시즌 스킨 — 2026-12 기준, 크로마 제외
+# (Data Dragon 영문 챔피언 ID, 스킨 번호, 스킨 이름, 세로 초점 %, 제목 위치)
+#   세로 초점: 얼굴이 배너 안에 들어오도록 스킨마다 맞춘 background-position-y
+#   제목 위치: 인물이 왼쪽에 있는 스킨은 "R" → 제목을 오른쪽에 둬서 얼굴을 가리지 않음 (생략하면 왼쪽)
+# 눈싸움 바드·나르·신드라는 같은 일러스트라 신드라만 넣음.
+# 오래되어 화질이 낮거나 크리스마스 느낌이 약한 스킨은 뺌: 얼음 썰매 코르키, 장난감 병정 갱플랭크,
+# 산타 그라가스, 루돌프 코그모, 눈사람 하이머딩거 (서리달 스킨은 크리스마스 스킨이 아니라 뺌)
+XMAS_SKINS = [
+    ("Amumu", 4, "반품된 아무무", 22),
+    ("Annie", 40, "겨울의 축복 애니", 10),
+    ("Braum", 10, "산타 브라움", 5),
+    ("Camille", 31, "겨울의 축복 카밀", 0),
+    ("Camille", 32, "프레스티지 겨울의 축복 카밀", 0),
+    ("Diana", 47, "겨울의 축복 다이애나", 5),
+    ("Draven", 12, "산타 드레이븐", 0, "R"),
+    ("Graves", 7, "눈싸움 달인 그레이브즈", 0),
+    ("Hecarim", 31, "겨울의 축복 헤카림", 0),
+    ("Hwei", 1, "겨울의 축복 흐웨이", 3),
+    ("Jinx", 12, "당돌한 엘프 징크스", 3),
+    ("Karma", 6, "겨울 동화 카르마", 0),
+    ("Leblanc", 3, "산타 르블랑", 10),
+    ("Lucian", 52, "겨울의 축복 루시안", 0),
+    ("Lulu", 4, "겨울 동화 룰루", 40),
+    ("Malzahar", 5, "눈싸움 달인 말자하", 0),
+    ("Maokai", 3, "눈맞이 축제 마오카이", 25),
+    ("MasterYi", 17, "눈사람 마스터 이", 0),
+    ("Mel", 10, "프레스티지 겨울의 축복 멜", 0),
+    ("Milio", 20, "겨울 동화 밀리오", 0),
+    ("MissFortune", 4, "막대사탕 미스 포츈", 15),
+    ("Nami", 69, "겨울 동화 나미", 3),
+    ("Neeko", 1, "겨울 동화 니코", 10),
+    ("Nidalee", 1, "눈토끼 니달리", 3),
+    ("Orianna", 5, "겨울 동화 오리아나", 5),
+    ("Poppy", 14, "눈꽃사슴 뽀삐", 10),
+    ("Senna", 56, "겨울의 축복 세나", 0, "R"),
+    ("Shaco", 3, "호두까기 샤코", 12),
+    ("Shaco", 33, "겨울의 축복 샤코", 3),
+    ("Singed", 6, "눈싸움 달인 신지드", 15),
+    ("Sivir", 6, "눈꽃 시비르", 3),
+    ("Smolder", 11, "루돌프 스몰더", 3),
+    ("Sona", 3, "고요한 밤 소나", 0),
+    ("Soraka", 9, "겨울 동화 소라카", 0),
+    ("Swain", 21, "겨울의 축복 스웨인", 0, "R"),
+    ("Sylas", 36, "겨울의 축복 사일러스", 0),
+    ("Syndra", 4, "눈싸움 여왕 신드라", 5),
+    ("Teemo", 1, "행복한 엘프 티모", 35),
+    ("Thresh", 49, "겨울의 축복 쓰레쉬", 0, "R"),
+    ("Tristana", 2, "성실한 엘프 트리스타나", 15),
+    ("Veigar", 7, "나쁜 산타 베이가", 5),
+    ("Volibear", 38, "눈싸움 대장 볼리베어", 0),
+    ("Warwick", 45, "겨울의 축복 워윅", 8, "R"),
+    ("Warwick", 46, "프레스티지 겨울의 축복 워윅", 0),
+    ("Yorick", 59, "산타 요릭", 10),
+    ("Zeri", 40, "겨울 동화 제리", 22),
+    ("Ziggs", 4, "눈싸움 대장 직스", 10),
+    ("Zilean", 14, "겨울의 축복 질리언", 5),
+    ("Zoe", 22, "겨울의 축복 조이", 15, "R"),
+]
+
+XMAS_THEME = {
+    "skins": XMAS_SKINS,
+    "refresh_note": "새로고침하면 다른 크리스마스 스킨으로 바뀌어요",
+    # 화면 곳곳의 색 (아래 CSS에서 var(--lcw-이름) 으로 쓰임) — 빨강·초록·금색 + 눈처럼 흰 패널
+    "colors": {
+        "panel-bg": "rgba(255,253,248,0.99)",  # 거의 불투명: 눈송이가 내용 뒤로 비치지 않게
+        "panel-border": "rgba(212,165,55,0.45)",
+        "panel-shadow": "0 14px 44px rgba(3,12,10,0.55), 0 0 32px rgba(220,38,38,0.10)",
+        "heading": "#8B1A1A",
+        "tab": "#5F6F63",
+        "tab-hover": "#B91C1C",
+        "tab-active": "#991B1B",
+        "tab-active-bg": "linear-gradient(180deg, rgba(220,38,38,0) 0%, rgba(220,38,38,0.08) 100%)",
+        "tab-line": "linear-gradient(90deg, #DC2626, #D4A537, #15803D)",
+        "tab-border": "rgba(212,165,55,0.35)",
+        "btn-hover-bg": "#FFF7F5",
+        "btn-hover-border": "#FCA5A5",
+        "btn-hover-shadow": "0 2px 8px rgba(185,28,28,0.15)",
+        "primary-bg": "linear-gradient(135deg, #DC2626 0%, #991B1B 100%)",
+        "primary-shadow": "0 4px 14px rgba(185,28,28,0.35)",
+        "primary-hover-bg": "linear-gradient(135deg, #EF4444 0%, #B91C1C 100%)",
+        "primary-hover-shadow": "0 6px 18px rgba(220,38,38,0.4)",
+        "focus": "#EF4444",
+        "focus-ring": "rgba(239,68,68,0.22)",
+        "option-hover-bg": "#FEF2F2",
+        "option-hover-text": "#991B1B",
+        "accent": "#B91C1C",
+        "accent-soft": "#FCA5A5",
+        "soft-border": "#F1E6D2",
+        "soft-bg": "#FFFCF6",
+        "summary": "#166534",
+        "summary-hover": "#B91C1C",
+        "note-line": "#D4A537",
+        "table-head-bg": "#FBF3E4",
+        "table-head-text": "#7F1D1D",
+        "scroll": "#E9D8BC",
+        "scroll-hover": "#B91C1C",
+    },
+    # 페이지 배경 (내용 패널 바깥): 눈 내리는 겨울밤
+    "page_css": """
+.stApp {
+    background-color: #0A1A24 !important;
+    background-image:
+        radial-gradient(ellipse 55% 40% at 88% 0%, rgba(253,224,71,0.16), transparent 70%),
+        radial-gradient(ellipse 60% 45% at 6% 100%, rgba(220,38,38,0.22), transparent 70%),
+        radial-gradient(ellipse 70% 55% at 50% 60%, rgba(21,128,61,0.22), transparent 75%),
+        linear-gradient(170deg, #081521 0%, #0C2430 45%, #0F2E22 100%) !important;
+    background-size: 100% 100% !important;
+    background-repeat: no-repeat !important;
+    isolation: isolate;  /* 눈송이 층(z-index:-1)이 배경 위·내용 아래에 그려지도록 */
+}
+/* 눈 내리는 효과: 눈송이 무늬를 타일 한 칸 높이만큼 내렸다가 되풀이 → 끊김 없이 계속 내림 */
+.stApp::before, .stApp::after {
+    content: ""; position: fixed; left: 0; right: 0; z-index: -1;
+    pointer-events: none; will-change: transform;
+}
+.stApp::before {
+    top: -320px; height: calc(100% + 320px);
+    background-image:
+        radial-gradient(circle at 40px 60px, rgba(255,255,255,0.9) 0 2.6px, rgba(255,255,255,0) 3.8px),
+        radial-gradient(circle at 150px 200px, rgba(255,255,255,0.8) 0 2px, rgba(255,255,255,0) 3.2px),
+        radial-gradient(circle at 265px 110px, rgba(255,255,255,0.85) 0 3px, rgba(255,255,255,0) 4.2px),
+        radial-gradient(circle at 215px 290px, rgba(255,255,255,0.7) 0 1.8px, rgba(255,255,255,0) 3px),
+        radial-gradient(circle at 95px 255px, rgba(255,255,255,0.75) 0 2.2px, rgba(255,255,255,0) 3.4px);
+    background-size: 320px 320px;
+    animation: lcw-snow-a 16s linear infinite;
+}
+.stApp::after {
+    top: -230px; height: calc(100% + 230px);
+    background-image:
+        radial-gradient(circle at 20px 30px, rgba(255,255,255,0.6) 0 1.3px, rgba(255,255,255,0) 2.3px),
+        radial-gradient(circle at 120px 90px, rgba(255,255,255,0.55) 0 1.1px, rgba(255,255,255,0) 2.1px),
+        radial-gradient(circle at 70px 170px, rgba(255,255,255,0.6) 0 1.5px, rgba(255,255,255,0) 2.5px),
+        radial-gradient(circle at 190px 200px, rgba(255,255,255,0.5) 0 1.2px, rgba(255,255,255,0) 2.2px),
+        radial-gradient(circle at 175px 40px, rgba(255,255,255,0.55) 0 1px, rgba(255,255,255,0) 2px);
+    background-size: 230px 230px;
+    animation: lcw-snow-b 22s linear infinite;
+}
+@keyframes lcw-snow-a { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, 320px, 0); } }
+@keyframes lcw-snow-b { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, 230px, 0); } }
+/* 움직임 줄이기 설정을 켠 사용자에게는 눈이 멈춘 채로 보임 */
+@media (prefers-reduced-motion: reduce) { .stApp::before, .stApp::after { animation: none; } }
+""",
+    # 상단 배너 (클래식 겨울 동화 · 샴페인 골드)
+    "hero": {
+        "overlay_rgb": "7,20,18",          # 제목 쪽을 어둡게 덮는 색 (짙은 전나무색)
+        "fallback": "#0B1F1B",             # 일러스트를 못 불러올 때 배경색
+        "border": "rgba(212,165,55,0.55)",
+        "shadow": "inset 0 0 0 1px rgba(253,230,138,0.18), 0 10px 30px rgba(3,12,10,0.45)",
+        "kicker": "MERRY CHRISTMAS",       # 제목 위 작은 글씨 (없으면 None)
+        "kicker_color": "#FDE68A",
+        "kicker_line": "rgba(253,230,138,0.55)",
+        "icon": "❄︎",            # ❄ (Kicker·스킨 이름 앞·하단 안내)
+        "title_icons": False,    # 제목 양옆 아이콘은 빼고 세리프 제목만 깔끔하게
+        "title_font": "'Cinzel','Gowun Batang',serif",
+        "title_color": "#FFFDF7",
+        "title_tracking": "2.5px",
+        "title_glow": "rgba(253,224,71,0.28)",
+        "subtitle_color": "rgba(255,250,240,0.84)",
+        "subtitle_tracking": "3.5px",
+        "line_colors": "rgba(253,230,138,0.88),rgba(212,165,55,0.35)",
+        "credit_bg": "rgba(7,20,18,0.62)",
+        "credit_border": "rgba(212,165,55,0.5)",
+        # 배너 위 장식 (왼쪽 %, 위쪽 %, 크기 rem, 색)
+        "sparkles": ((2.5, 11, 0.72, "rgba(255,255,255,0.65)"), (44, 15, 0.55, "rgba(253,230,138,0.55)"), (40, 84, 0.65, "rgba(186,230,253,0.55)")),
+    },
+}
+
+# ─── 별 수호자 테마 (2026-12-11 ~ 12-17 사용) — 다시 쓰려면 아래 주석을 풀고 THEME = SG_THEME 로 바꿈 ───
+# (.streamlit/config.toml 도 그 파일에 주석으로 남긴 별 수호자 색으로 바꿈)
+# # 별 수호자 기본·프레스티지 스킨 — 2026-12 기준
+# # (Data Dragon 영문 챔피언 ID, 스킨 번호, 스킨 이름, 세로 초점 %)
+# SG_SKINS = [
+#     ("Ahri", 14, "별 수호자 아리", 0),
+#     ("Akali", 61, "별 수호자 아칼리", 34),
+#     ("Ekko", 45, "별 수호자 에코", 0),
+#     ("Ekko", 46, "프레스티지 별 수호자 에코", 0),
+#     ("Ezreal", 18, "별 수호자 이즈리얼", 5),
+#     ("Janna", 7, "별 수호자 잔나", 10),
+#     ("Jinx", 4, "별 수호자 징크스", 10),
+#     ("Kaisa", 40, "별 수호자 카이사", 20),
+#     ("Lulu", 6, "별 수호자 룰루", 38),
+#     ("Lux", 6, "별 수호자 럭스", 0),
+#     ("MissFortune", 15, "별 수호자 미스 포츈", 5),
+#     ("Neeko", 10, "별 수호자 니코", 8),
+#     ("Neeko", 11, "프레스티지 별 수호자 니코", 12),
+#     ("Nilah", 1, "별 수호자 닐라", 8),
+#     ("Orianna", 29, "별 수호자 오리아나", 5),
+#     ("Poppy", 7, "별 수호자 뽀삐", 20),
+#     ("Quinn", 14, "별 수호자 퀸", 5),
+#     ("Rakan", 5, "별 수호자 라칸", 0),
+#     ("Rakan", 36, "구원받은 별 수호자 라칸", 3),
+#     ("Rell", 10, "별 수호자 렐", 3),
+#     ("Senna", 46, "별 수호자 세나", 0),
+#     ("Seraphine", 34, "별 수호자 세라핀", 0),
+#     ("Sona", 35, "별 수호자 소나", 3),
+#     ("Soraka", 7, "별 수호자 소라카", 3),
+#     ("Soraka", 17, "프레스티지 별 수호자 소라카", 3),
+#     ("Syndra", 6, "별 수호자 신드라", 8),
+#     ("Syndra", 34, "프레스티지 별 수호자 신드라", 0),
+#     ("Taliyah", 11, "별 수호자 탈리야", 3),
+#     ("Xayah", 4, "별 수호자 자야", 5),
+#     ("Xayah", 38, "구원받은 별 수호자 자야", 8),
+#     ("Zoe", 9, "별 수호자 조이", 3),
+# ]
+#
+# SG_THEME = {
+#     "skins": SG_SKINS,
+#     "refresh_note": "새로고침하면 다른 별 수호자로 바뀌어요",
+#     # 밤하늘 남보라 + 핑크·라벤더 포인트
+#     "colors": {
+#         "panel-bg": "rgba(253,251,255,0.97)",
+#         "panel-border": "rgba(196,181,253,0.55)",
+#         "panel-shadow": "0 14px 44px rgba(20,14,51,0.55), 0 0 32px rgba(244,114,182,0.12)",
+#         "heading": "#4C1D95",
+#         "tab": "#6B5B95",
+#         "tab-hover": "#6D28D9",
+#         "tab-active": "#5B21B6",
+#         "tab-active-bg": "linear-gradient(180deg, rgba(244,114,182,0.0) 0%, rgba(167,139,250,0.14) 100%)",
+#         "tab-line": "linear-gradient(90deg, #F472B6, #8B5CF6)",
+#         "tab-border": "rgba(196,181,253,0.45)",
+#         "btn-hover-bg": "#FAF5FF",
+#         "btn-hover-border": "#C4B5FD",
+#         "btn-hover-shadow": "0 2px 8px rgba(139,92,246,0.15)",
+#         "primary-bg": "linear-gradient(135deg, #EC4899 0%, #8B5CF6 100%)",
+#         "primary-shadow": "0 4px 14px rgba(139,92,246,0.35)",
+#         "primary-hover-bg": "linear-gradient(135deg, #F472B6 0%, #A78BFA 100%)",
+#         "primary-hover-shadow": "0 6px 18px rgba(236,72,153,0.4)",
+#         "focus": "#A78BFA",
+#         "focus-ring": "rgba(167,139,250,0.25)",
+#         "option-hover-bg": "#F5F0FF",
+#         "option-hover-text": "#4C1D95",
+#         "accent": "#8B5CF6",
+#         "accent-soft": "#C4B5FD",
+#         "soft-border": "#EDE4FB",
+#         "soft-bg": "#FCFAFF",
+#         "summary": "#5B4A86",
+#         "summary-hover": "#6D28D9",
+#         "note-line": "#A78BFA",
+#         "table-head-bg": "#F5F0FF",
+#         "table-head-text": "#4C1D95",
+#         "scroll": "#D8CCF5",
+#         "scroll-hover": "#A78BFA",
+#     },
+#     # 별이 뜬 밤하늘
+#     "page_css": """
+# .stApp {
+#     background-color: #140E33 !important;
+#     background-image:
+#         radial-gradient(1.6px 1.6px at 18px 26px, rgba(255,255,255,0.95) 50%, transparent 55%),
+#         radial-gradient(1.2px 1.2px at 120px 80px, rgba(255,255,255,0.75) 50%, transparent 55%),
+#         radial-gradient(1.4px 1.4px at 60px 150px, rgba(253,230,138,0.9) 50%, transparent 55%),
+#         radial-gradient(2px 2px at 200px 40px, rgba(251,207,232,0.95) 50%, transparent 55%),
+#         radial-gradient(1.3px 1.3px at 260px 190px, rgba(255,255,255,0.7) 50%, transparent 55%),
+#         radial-gradient(ellipse 60% 45% at 85% 0%, rgba(244,114,182,0.30), transparent 70%),
+#         radial-gradient(ellipse 55% 50% at 5% 100%, rgba(125,211,252,0.22), transparent 70%),
+#         radial-gradient(ellipse 70% 60% at 50% 55%, rgba(139,92,246,0.20), transparent 75%),
+#         linear-gradient(165deg, #140E33 0%, #24165A 45%, #3A1C6B 100%) !important;
+#     background-size: 173px 173px, 241px 241px, 211px 211px, 317px 317px, 283px 283px,
+#                      100% 100%, 100% 100%, 100% 100%, 100% 100% !important;
+#     background-repeat: repeat, repeat, repeat, repeat, repeat,
+#                        no-repeat, no-repeat, no-repeat, no-repeat !important;
+# }
+# """,
+#     "hero": {
+#         "overlay_rgb": "20,14,51",
+#         "fallback": "#24165A",
+#         "border": "rgba(244,114,182,0.55)",
+#         "shadow": "0 0 0 1px rgba(139,92,246,0.25), 0 8px 30px rgba(139,92,246,0.25)",
+#         "kicker": None,
+#         "kicker_color": "#FBCFE8",
+#         "icon": "✦",
+#         "title_glow": "rgba(244,114,182,0.8)",
+#         "subtitle_color": "#FBCFE8",
+#         "line_colors": "#F472B6,#A78BFA",
+#         "credit_bg": "rgba(20,14,51,0.55)",
+#         "credit_border": "rgba(244,114,182,0.45)",
+#         "sparkles": ((3, 14, 0.8, "#FBCFE8"), (36, 20, 0.55, "#FDE68A"), (30, 78, 0.7, "#C4B5FD")),
+#     },
+# }
+
+THEME = XMAS_THEME
+
+# ─── 테마 CSS ─────────────────────────────────────────────────────
+# 색은 테마의 colors 값을 CSS 변수(--lcw-이름)로 넣어 쓰고, 페이지 배경은 테마의 page_css를 그대로 씀
+_theme_vars = "\n".join(f"    --lcw-{k}: {v};" for k, v in THEME["colors"].items())
+st.markdown(
+    "<style>\n"
+    "@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Gowun+Batang:wght@400;700&family=Noto+Sans+KR:wght@300;400;500;700&display=swap');\n"
+    ":root {\n" + _theme_vars + "\n}\n"
+    + THEME["page_css"] + """
 .stApp {
     color: #1E293B;
     font-family: 'Noto Sans KR', sans-serif;
-    background-color: #140E33 !important;
-    background-image:
-        radial-gradient(1.6px 1.6px at 18px 26px, rgba(255,255,255,0.95) 50%, transparent 55%),
-        radial-gradient(1.2px 1.2px at 120px 80px, rgba(255,255,255,0.75) 50%, transparent 55%),
-        radial-gradient(1.4px 1.4px at 60px 150px, rgba(253,230,138,0.9) 50%, transparent 55%),
-        radial-gradient(2px 2px at 200px 40px, rgba(251,207,232,0.95) 50%, transparent 55%),
-        radial-gradient(1.3px 1.3px at 260px 190px, rgba(255,255,255,0.7) 50%, transparent 55%),
-        radial-gradient(ellipse 60% 45% at 85% 0%, rgba(244,114,182,0.30), transparent 70%),
-        radial-gradient(ellipse 55% 50% at 5% 100%, rgba(125,211,252,0.22), transparent 70%),
-        radial-gradient(ellipse 70% 60% at 50% 55%, rgba(139,92,246,0.20), transparent 75%),
-        linear-gradient(165deg, #140E33 0%, #24165A 45%, #3A1C6B 100%) !important;
-    background-size: 173px 173px, 241px 241px, 211px 211px, 317px 317px, 283px 283px,
-                     100% 100%, 100% 100%, 100% 100%, 100% 100% !important;
-    background-repeat: repeat, repeat, repeat, repeat, repeat,
-                       no-repeat, no-repeat, no-repeat, no-repeat !important;
 }
-/* 상단 바는 투명하게 → 배경 일러스트가 보이도록 */
+/* 상단 바는 투명하게 → 페이지 배경이 보이도록 */
 [data-testid="stHeader"] { background: transparent !important; }
-/* 내용 패널: 배경 일러스트 위에 반투명 밝은 패널 */
+/* 내용 패널: 페이지 배경 위에 반투명 밝은 패널 */
 .main .block-container, [data-testid="stMainBlockContainer"] {
-    background: rgba(253,251,255,0.97);
-    border: 1px solid rgba(196,181,253,0.55);
+    background: var(--lcw-panel-bg);
+    border: 1px solid var(--lcw-panel-border);
     border-radius: 16px;
     padding: 1.2rem 2rem 2rem !important;
     max-width: min(1400px, calc(100% - 4rem)) !important;
     margin: 3.75rem auto 3rem !important;
-    box-shadow: 0 14px 44px rgba(20,14,51,0.55), 0 0 32px rgba(244,114,182,0.12);
+    box-shadow: var(--lcw-panel-shadow);
 }
-/* 상단 배너 (별수호자 스킨 일러스트) */
+/* 상단 배너 (시즌 스킨 일러스트) */
 /* 배너 높이를 너비에 비례(18:5)시켜 화면 크기와 상관없이 일러스트의 같은 부분(약 절반 높이)이 보이도록 */
 /* (width를 100%로 고정해야 min-height가 비율을 따라 너비를 늘리지 않음) */
 .lcw-hero { box-sizing: border-box; width: 100%; aspect-ratio: 18 / 5; min-height: 230px; padding: 1.6rem 2.2rem; }
 h2, h3 {
     font-family: 'Cinzel', 'Noto Sans KR', sans-serif !important;
-    color: #4C1D95 !important;
+    color: var(--lcw-heading) !important;
     letter-spacing: 2px;
 }
+/* 제목 글씨는 안쪽 span에 들어 있어서, 아래 'p, span …' 글자색 규칙 대신 제목 색을 따르게 함 */
+h2 [data-heading-text], h3 [data-heading-text] { color: inherit; }
 .stTabs [data-baseweb="tab-list"] {
     background: transparent;
-    border-bottom: 2px solid rgba(196,181,253,0.45);
+    border-bottom: 2px solid var(--lcw-tab-border);
     gap: 0;
 }
 .stTabs [data-baseweb="tab"] {
-    color: #6B5B95 !important;
+    color: var(--lcw-tab) !important;
     font-family: 'Cinzel', 'Noto Sans KR', sans-serif;
     font-size: 0.8rem;
     letter-spacing: 1.5px;
@@ -147,14 +423,14 @@ h2, h3 {
     background: transparent !important;
     transition: all 0.2s;
 }
-.stTabs [data-baseweb="tab"]:hover { color: #6D28D9 !important; }
+.stTabs [data-baseweb="tab"]:hover { color: var(--lcw-tab-hover) !important; }
 .stTabs [aria-selected="true"] {
-    color: #5B21B6 !important;
+    color: var(--lcw-tab-active) !important;
     font-weight: 700;
-    background: linear-gradient(180deg, rgba(244,114,182,0.0) 0%, rgba(167,139,250,0.14) 100%) !important;
+    background: var(--lcw-tab-active-bg) !important;
 }
 .stTabs [data-baseweb="tab-highlight"] {
-    background: linear-gradient(90deg, #F472B6, #8B5CF6) !important;
+    background: var(--lcw-tab-line) !important;
     height: 3px !important;
 }
 .stTabs [data-baseweb="tab-panel"] { background: transparent; padding-top: 1rem; }
@@ -170,20 +446,20 @@ h2, h3 {
     box-shadow: 0 1px 3px rgba(15,23,42,0.05);
 }
 .stButton > button:hover {
-    background: #FAF5FF;
-    border-color: #C4B5FD;
-    box-shadow: 0 2px 8px rgba(139,92,246,0.15);
+    background: var(--lcw-btn-hover-bg);
+    border-color: var(--lcw-btn-hover-border);
+    box-shadow: var(--lcw-btn-hover-shadow);
 }
 .stButton > button[kind="primary"] {
-    background: linear-gradient(135deg, #EC4899 0%, #8B5CF6 100%);
+    background: var(--lcw-primary-bg);
     color: #FFFFFF !important;
     font-weight: 700;
     border: none;
-    box-shadow: 0 4px 14px rgba(139,92,246,0.35);
+    box-shadow: var(--lcw-primary-shadow);
 }
 .stButton > button[kind="primary"]:hover {
-    background: linear-gradient(135deg, #F472B6 0%, #A78BFA 100%);
-    box-shadow: 0 6px 18px rgba(236,72,153,0.4);
+    background: var(--lcw-primary-hover-bg);
+    box-shadow: var(--lcw-primary-hover-shadow);
 }
 .stTextInput input, .stNumberInput input {
     background: #FFFFFF !important;
@@ -192,8 +468,8 @@ h2, h3 {
     border-radius: 6px !important;
 }
 .stTextInput input:focus, .stNumberInput input:focus {
-    border-color: #A78BFA !important;
-    box-shadow: 0 0 0 2px rgba(167,139,250,0.25) !important;
+    border-color: var(--lcw-focus) !important;
+    box-shadow: 0 0 0 2px var(--lcw-focus-ring) !important;
 }
 .stTextInput input::placeholder { color: #94A3B8 !important; }
 .stSelectbox > div > div {
@@ -202,37 +478,37 @@ h2, h3 {
     border-radius: 6px !important;
     color: #1E293B !important;
 }
-.stSelectbox > div > div:focus-within { border-color: #A78BFA !important; }
+.stSelectbox > div > div:focus-within { border-color: var(--lcw-focus) !important; }
 [data-baseweb="popover"] { background: #FFFFFF !important; border: 1px solid #E2E8F0 !important; }
 [data-baseweb="menu"]    { background: #FFFFFF !important; }
 [data-baseweb="option"]  { background: #FFFFFF !important; color: #334155 !important; }
 [data-baseweb="option"]:hover, [data-baseweb="option"][aria-selected="true"] {
-    background: #F5F0FF !important; color: #4C1D95 !important;
+    background: var(--lcw-option-hover-bg) !important; color: var(--lcw-option-hover-text) !important;
 }
-.stSlider [data-baseweb="slider"] div[role="slider"] { background: #8B5CF6 !important; border: 2px solid #FFFFFF !important; }
-.stSlider [data-testid="stSliderTrackActive"] { background: #C4B5FD !important; }
+.stSlider [data-baseweb="slider"] div[role="slider"] { background: var(--lcw-accent) !important; border: 2px solid #FFFFFF !important; }
+.stSlider [data-testid="stSliderTrackActive"] { background: var(--lcw-accent-soft) !important; }
 .stRadio label { color: #334155 !important; }
 .stRadio [data-baseweb="radio"] div { border-color: #CBD5E1 !important; }
-.stRadio [aria-checked="true"] div { background: #8B5CF6 !important; border-color: #8B5CF6 !important; }
+.stRadio [aria-checked="true"] div { background: var(--lcw-accent) !important; border-color: var(--lcw-accent) !important; }
 .stCheckbox label { color: #334155 !important; }
 .stCheckbox [data-baseweb="checkbox"] div { border-color: #CBD5E1 !important; background: #FFFFFF !important; }
-.stCheckbox [aria-checked="true"] div { background: #8B5CF6 !important; border-color: #8B5CF6 !important; }
-.stExpander { border: 1px solid #EDE4FB !important; border-radius: 8px !important; background: #FCFAFF !important; }
-.stExpander summary { color: #5B4A86 !important; font-size: 0.85rem; }
-.stExpander summary:hover { color: #6D28D9 !important; }
+.stCheckbox [aria-checked="true"] div { background: var(--lcw-accent) !important; border-color: var(--lcw-accent) !important; }
+.stExpander { border: 1px solid var(--lcw-soft-border) !important; border-radius: 8px !important; background: var(--lcw-soft-bg) !important; }
+.stExpander summary { color: var(--lcw-summary) !important; font-size: 0.85rem; }
+.stExpander summary:hover { color: var(--lcw-summary-hover) !important; }
 div[data-testid="stNotification"] {
-    background: #FCFAFF !important;
-    border: 1px solid #EDE4FB !important;
-    border-left: 3px solid #A78BFA !important;
+    background: var(--lcw-soft-bg) !important;
+    border: 1px solid var(--lcw-soft-border) !important;
+    border-left: 3px solid var(--lcw-note-line) !important;
     color: #1E293B !important;
     border-radius: 6px !important;
 }
-hr { border-color: #EDE4FB !important; margin: 1em 0; }
+hr { border-color: var(--lcw-soft-border) !important; margin: 1em 0; }
 p, span, label, .stMarkdown { color: #334155; }
 .stCaption, small { color: #64748B !important; font-size: 0.78rem; }
 .stDataFrame { border: 1px solid #E2E8F0; border-radius: 6px; }
 .stDataFrame thead tr th {
-    background: #F5F0FF !important; color: #4C1D95 !important;
+    background: var(--lcw-table-head-bg) !important; color: var(--lcw-table-head-text) !important;
     font-family: 'Cinzel', 'Noto Sans KR', sans-serif; font-size: 0.76rem; letter-spacing: 1px;
     border-bottom: 1px solid #E2E8F0 !important;
 }
@@ -240,12 +516,12 @@ p, span, label, .stMarkdown { color: #334155; }
 .stDataFrame tbody tr:hover td { background: #F8FAFC !important; }
 ::-webkit-scrollbar { width: 5px; height: 5px; }
 ::-webkit-scrollbar-track { background: #F1F5F9; }
-::-webkit-scrollbar-thumb { background: #D8CCF5; border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: #A78BFA; }
+::-webkit-scrollbar-thumb { background: var(--lcw-scroll); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--lcw-scroll-hover); }
 
 /* 플레이어 목록 테이블 테두리를 위한 커스텀 스타일 */
 div[data-testid="stVerticalBlockBorderWrapper"] {
-    border: 1px solid #EDE4FB !important;
+    border: 1px solid var(--lcw-soft-border) !important;
     border-radius: 8px !important;
     background: #FFFFFF !important;
     padding: 1rem !important;
@@ -261,7 +537,14 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
         margin: 3.25rem auto 1.5rem !important;
     }
     .lcw-hero { aspect-ratio: auto !important; min-height: 170px !important; padding: 1rem 1.1rem 1.8rem !important; }
-    .lcw-hero-credit { font-size: 0.6rem !important; right: 8px !important; bottom: 6px !important; padding: 1px 7px !important; }
+    .lcw-hero-credit { font-size: 0.6rem !important; bottom: 6px !important; padding: 1px 7px !important; }
+    .lcw-hero:not(.lcw-hero-r) .lcw-hero-credit { right: 8px !important; }
+    .lcw-hero-r .lcw-hero-credit { left: 8px !important; }
+    /* 좁은 배너에서는 제목 주변 글씨를 줄이고 작은 장식은 숨겨 제목과 겹치지 않게 */
+    .lcw-hero-kicker { font-size: 0.58rem !important; letter-spacing: 2.5px !important; margin-bottom: 0.25rem !important; gap: 0.35rem !important; }
+    .lcw-hero-kicker-line { width: 12px !important; }
+    .lcw-hero-sub { font-size: 0.56rem !important; letter-spacing: 2px !important; }
+    .lcw-hero-spark { display: none; }
     /* 컬럼 자동 줄바꿈 */
     [data-testid="stHorizontalBlock"] {
         flex-wrap: wrap !important;
@@ -277,7 +560,7 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
         letter-spacing: 0.3px !important;
     }
     /* 타이틀 배너 */
-    div[style*="font-size:2.1rem"] { font-size: 1.3rem !important; letter-spacing: 3px !important; }
+    .lcw-hero-title { font-size: 1.4rem !important; letter-spacing: 2px !important; }
     /* 버튼 */
     .stButton > button { font-size: 0.78rem !important; padding: 0.3rem 0.6rem !important; }
     /* 헤더 */
@@ -301,72 +584,69 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 </style>
 """, unsafe_allow_html=True)
 
-# ─── 상단 배너: 접속할 때마다 랜덤 별수호자 스킨 일러스트 (Riot Data Dragon) ─────
-SPLASH_URL = "https://ddragon.leagueoflegends.com/cdn/img/champion/splash/{}_{}.jpg"
-# (Data Dragon 영문 챔피언 ID, 스킨 번호, 스킨 이름) — 2026-12 기준 별 수호자 기본·프레스티지 스킨
-# (챔피언 ID, 스킨 번호, 이름, 세로 초점 %) — 초점은 얼굴이 배너 안에 들어오도록 스킨마다 맞춘 background-position-y
-SG_SKINS = [
-    ("Ahri", 14, "별 수호자 아리", 0),
-    ("Akali", 61, "별 수호자 아칼리", 34),
-    ("Ekko", 45, "별 수호자 에코", 0),
-    ("Ekko", 46, "프레스티지 별 수호자 에코", 0),
-    ("Ezreal", 18, "별 수호자 이즈리얼", 5),
-    ("Janna", 7, "별 수호자 잔나", 10),
-    ("Jinx", 4, "별 수호자 징크스", 10),
-    ("Kaisa", 40, "별 수호자 카이사", 20),
-    ("Lulu", 6, "별 수호자 룰루", 38),
-    ("Lux", 6, "별 수호자 럭스", 0),
-    ("MissFortune", 15, "별 수호자 미스 포츈", 5),
-    ("Neeko", 10, "별 수호자 니코", 8),
-    ("Neeko", 11, "프레스티지 별 수호자 니코", 12),
-    ("Nilah", 1, "별 수호자 닐라", 8),
-    ("Orianna", 29, "별 수호자 오리아나", 5),
-    ("Poppy", 7, "별 수호자 뽀삐", 20),
-    ("Quinn", 14, "별 수호자 퀸", 5),
-    ("Rakan", 5, "별 수호자 라칸", 0),
-    ("Rakan", 36, "구원받은 별 수호자 라칸", 3),
-    ("Rell", 10, "별 수호자 렐", 3),
-    ("Senna", 46, "별 수호자 세나", 0),
-    ("Seraphine", 34, "별 수호자 세라핀", 0),
-    ("Sona", 35, "별 수호자 소나", 3),
-    ("Soraka", 7, "별 수호자 소라카", 3),
-    ("Soraka", 17, "프레스티지 별 수호자 소라카", 3),
-    ("Syndra", 6, "별 수호자 신드라", 8),
-    ("Syndra", 34, "프레스티지 별 수호자 신드라", 0),
-    ("Taliyah", 11, "별 수호자 탈리야", 3),
-    ("Xayah", 4, "별 수호자 자야", 5),
-    ("Xayah", 38, "구원받은 별 수호자 자야", 8),
-    ("Zoe", 9, "별 수호자 조이", 3),
-]
-if st.session_state.get("hero_skin") not in SG_SKINS:  # 세션(접속)마다 한 번만 뽑음 → 새로고침하면 바뀜
-    st.session_state.hero_skin = random.choice(SG_SKINS)
+# ─── 상단 배너: 접속할 때마다 테마의 시즌 스킨 중 하나를 랜덤으로 (Riot Data Dragon) ─────
+if st.session_state.get("hero_skin") not in THEME["skins"]:  # 세션(접속)마다 한 번만 뽑음 → 새로고침하면 바뀜
+    st.session_state.hero_skin = random.choice(THEME["skins"])
 HERO_SKIN = st.session_state.hero_skin
 _hero_url = SPLASH_URL.format(HERO_SKIN[0], HERO_SKIN[1])
 
 # ─── 타이틀 배너 ──────────────────────────────────────────────────
-# 제목이 있는 왼쪽만 살짝 어둡게, 나머지는 스킨 일러스트가 그대로 보이도록
-_hero_bg = ("linear-gradient(90deg, rgba(20,14,51,0.80) 0%, rgba(20,14,51,0.45) 32%, rgba(20,14,51,0) 58%), "
-            f"url('{_hero_url}') center {HERO_SKIN[3]}% / cover no-repeat, #24165A")
+# 제목이 있는 쪽만 살짝 어둡게, 나머지는 스킨 일러스트가 그대로 보이도록.
+# 인물이 왼쪽에 있는 스킨("R")은 제목·어두운 쪽·장식을 오른쪽으로 뒤집어 얼굴을 가리지 않게 함
+_H = THEME["hero"]
+_hero_r = len(HERO_SKIN) > 4 and HERO_SKIN[4] == "R"
+_dir = 270 if _hero_r else 90
+_ov = _H["overlay_rgb"]
+_hero_bg = (f"linear-gradient({_dir}deg, rgba({_ov},0.84) 0%, rgba({_ov},0.52) 38%, rgba({_ov},0) 65%), "
+            f"url('{_hero_url}') center {HERO_SKIN[3]}% / cover no-repeat, {_H['fallback']}")
 _sparkles = "".join(
-    f"<span style=\"position:absolute; left:{x}%; top:{y}%; font-size:{sz}rem; color:{c}; opacity:0.85; "
-    f"text-shadow:0 0 8px {c};\">✦</span>"
-    for x, y, sz, c in ((3, 14, 0.8, "#FBCFE8"), (36, 20, 0.55, "#FDE68A"), (30, 78, 0.7, "#C4B5FD"))
+    f"<span class=\"lcw-hero-spark\" style=\"position:absolute; left:{100 - x - 2 if _hero_r else x}%; top:{y}%; font-size:{sz}rem; "
+    f"color:{c}; opacity:0.85; text-shadow:0 0 8px {c};\">{_H['icon']}</span>"
+    for x, y, sz, c in _H["sparkles"]
 )
+if _H.get("kicker"):
+    if _H.get("kicker_line"):
+        _kicker = (
+            f"<div class=\"lcw-hero-kicker\" style=\"display:inline-flex; align-items:center; gap:0.55rem; "
+            f"font-family:'Cinzel','Noto Sans KR',sans-serif; font-size:0.74rem; font-weight:700; "
+            f"color:{_H['kicker_color']}; letter-spacing:4.5px; margin-bottom:0.45rem; "
+            f"text-shadow:0 1px 6px rgba(0,0,0,0.8);\">"
+            f"<span class=\"lcw-hero-kicker-line\" style=\"display:inline-block; width:18px; height:1px; background:{_H['kicker_line']};\"></span>"
+            f"{_H['icon']} {_H['kicker']} {_H['icon']}"
+            f"<span class=\"lcw-hero-kicker-line\" style=\"display:inline-block; width:18px; height:1px; background:{_H['kicker_line']};\"></span>"
+            f"</div>"
+        )
+    else:
+        _kicker = (
+            f"<div class=\"lcw-hero-kicker\" style=\"font-family:'Cinzel','Noto Sans KR',sans-serif; font-size:0.78rem; font-weight:700; "
+            f"color:{_H['kicker_color']}; letter-spacing:6px; margin-bottom:0.35rem; "
+            f"text-shadow:0 1px 6px rgba(0,0,0,0.75);\">{_H['kicker']}</div>"
+        )
+else:
+    _kicker = ""
+_title_font = _H.get("title_font", "'Cinzel','Noto Sans KR',sans-serif")
+_title_color = _H.get("title_color", "#FFFFFF")
+_title_tracking = _H.get("title_tracking", "6px")
+_title_text = f"{_H['icon']} 내전 관리 시스템 {_H['icon']}" if _H.get("title_icons", True) else "내전 관리 시스템"
+_sub_tracking = _H.get("subtitle_tracking", "5px")
+_credit_side = "left" if _hero_r else "right"
 st.html(f"""
-<div class="lcw-hero" style="position:relative; border-radius:14px; overflow:hidden; background:{_hero_bg};
-     display:flex; flex-direction:column; justify-content:center; margin-bottom:0.6rem;
-     border:1px solid rgba(244,114,182,0.55);
-     box-shadow:0 0 0 1px rgba(139,92,246,0.25), 0 8px 30px rgba(139,92,246,0.25);">
+<div class="lcw-hero{' lcw-hero-r' if _hero_r else ''}" style="position:relative; border-radius:14px; overflow:hidden; background:{_hero_bg};
+     display:flex; flex-direction:column; justify-content:center; align-items:{'flex-end' if _hero_r else 'flex-start'};
+     text-align:{'right' if _hero_r else 'left'}; margin-bottom:0.6rem;
+     border:1px solid {_H['border']};
+     box-shadow:{_H['shadow']};">
     {_sparkles}
-    <div style="font-family:'Cinzel','Noto Sans KR',sans-serif; font-size:2.1rem; font-weight:700; color:#FFFFFF; letter-spacing:6px; text-shadow:0 0 14px rgba(244,114,182,0.8), 0 2px 8px rgba(0,0,0,0.55);">
-        ✦ 내전 관리 시스템 ✦
+    {_kicker}
+    <div class="lcw-hero-title" style="font-family:{_title_font}; font-size:2.15rem; font-weight:700; color:{_title_color}; letter-spacing:{_title_tracking}; text-shadow:0 0 16px {_H['title_glow']}, 0 2px 12px rgba(4,12,10,0.85);">
+        {_title_text}
     </div>
-    <div style="font-family:'Noto Sans KR',sans-serif; font-size:0.72rem; color:#FBCFE8; letter-spacing:5px; margin-top:0.45rem; text-shadow:0 1px 6px rgba(0,0,0,0.7);">
+    <div class="lcw-hero-sub" style="font-family:'Noto Sans KR',sans-serif; font-size:0.72rem; color:{_H['subtitle_color']}; letter-spacing:{_sub_tracking}; margin-top:0.45rem; text-shadow:0 1px 8px rgba(0,0,0,0.8);">
         LEAGUE OF LEGENDS &nbsp;·&nbsp; CUSTOM MATCH SYSTEM
     </div>
-    <div style="width:200px; max-width:60%; height:2px; margin-top:0.8rem; border-radius:2px; background:linear-gradient(90deg,#F472B6,#A78BFA,transparent);"></div>
-    <div class="lcw-hero-credit" style="position:absolute; right:12px; bottom:10px; font-family:'Noto Sans KR',sans-serif; font-size:0.7rem; color:#FFFFFF; background:rgba(20,14,51,0.55); border:1px solid rgba(244,114,182,0.45); border-radius:999px; padding:2px 10px;">
-        ✦ {html_escape(HERO_SKIN[2])}
+    <div style="width:180px; max-width:55%; height:1.5px; margin-top:0.75rem; border-radius:2px; background:linear-gradient({_dir}deg,{_H['line_colors']},transparent);"></div>
+    <div class="lcw-hero-credit" style="position:absolute; {_credit_side}:12px; bottom:10px; font-family:'Noto Sans KR',sans-serif; font-size:0.7rem; color:#FFFFFF; background:{_H['credit_bg']}; border:1px solid {_H['credit_border']}; border-radius:999px; padding:2px 10px;">
+        {_H['icon']} {html_escape(HERO_SKIN[2])}
     </div>
 </div>
 """)
@@ -2499,7 +2779,7 @@ def render_ai_analysis(player: dict, s: dict, matches: list, names: dict) -> Non
     if not (saved and saved.get("hash") == h):
         intro = st.empty()  # 분석이 나오면 안내·버튼을 지움
         with intro.container():
-            st.caption("Gemini(무료 AI)가 이 플레이어의 통계를 보고 강점·약점과 추천을 정리해요. "
+            st.caption("AI가 이 플레이어의 통계를 보고 강점·약점과 추천을 정리해요. "
                        "닉네임은 가리고 통계만 보내요.")
             clicked = st.button("🤖 AI 분석 보기", key=f"ai_btn_{player['puuid']}")
         if not clicked:
@@ -4935,7 +5215,7 @@ with tab4:
 # 하단 고지 (Riot Developer Portal 정책: 제품에 고지문을 잘 보이게 표시)
 # ══════════════════════════════════════════════════════════════════
 st.markdown("---")
-st.caption(f"✦ 배너 일러스트: {HERO_SKIN[2]} (Riot Games Data Dragon) · 새로고침하면 다른 별 수호자로 바뀌어요")
+st.caption(f"{THEME['hero']['icon']} 배너 일러스트: {HERO_SKIN[2]} (Riot Games Data Dragon) · {THEME['refresh_note']}")
 st.markdown(
     "<div style='font-size:0.7rem;color:#94A3B8;line-height:1.5;'>"
     "LoL 내전 관리 isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games "
