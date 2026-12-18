@@ -1636,6 +1636,35 @@
         }
       },
       "inhouse_delta": 61
+    },
+    {
+      "name": "뭐래니노",
+      "tag": "KR1",
+      "puuid": "gpQFJ8wpiQ0w4_RkfqHaxUIvOJrM34WmLDGNtGKyQmatVKQmYA_IKtYb1FcHIFuTtobG6aZ72i0dzg",
+      "solo_tier": "SILVER",
+      "solo_rank": "I",
+      "solo_lp": 4,
+      "solo_mmr": 1104,
+      "mmr": 1104,
+      "source_type": "SOLO",
+      "inhouse_stats": {
+        "win": 0,
+        "loss": 0,
+        "positions": {
+          "TOP": 0,
+          "JNG": 0,
+          "MID": 0,
+          "ADC": 0,
+          "SUP": 0
+        },
+        "position_wins": {
+          "TOP": 0,
+          "JNG": 0,
+          "MID": 0,
+          "ADC": 0,
+          "SUP": 0
+        }
+      }
     }
   ]
 }
