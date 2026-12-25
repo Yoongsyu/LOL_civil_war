@@ -1118,12 +1118,14 @@ def replay_inhouse_elo(matches: list, puuids) -> tuple[dict, dict]:
 
 
 def recalculate_all_elo() -> bool:
-    """전체 매치 히스토리를 ELO로 재시뮬레이션해 inhouse_delta 재산출"""
+    """전체 매치 히스토리를 ELO로 재시뮬레이션해 inhouse_delta 재산출.
+    경기별 MMR 변동(mmr_delta)도 다시 계산한 값으로 바꿔, 경기 상세의 변동 합이 현재 MMR과 맞도록 함"""
     players = load_players()
     if not players:
         return False
     player_map = {p["puuid"]: p for p in players}
-    final, _ = replay_inhouse_elo(load_matches(), player_map)
+    matches = load_matches()
+    final, history = replay_inhouse_elo(matches, player_map)
     for p in player_map.values():
         solo_mmr = p.get("solo_mmr", calculate_mmr(
             p.get("solo_tier", "UNRANKED"), p.get("solo_rank", ""), p.get("solo_lp", 0), 0, 0
@@ -1131,9 +1133,16 @@ def recalculate_all_elo() -> bool:
         p["inhouse_delta"] = final[p["puuid"]]
         p["mmr"] = max(0, solo_mmr + p["inhouse_delta"])
 
-    return save_players(
-        list(player_map.values()),
-        commit_message="update: recalculate all inhouse ELO from match history",
+    replayed = {(m["id"], pid): d for pid, recs in history.items() for m, d, _ in recs}
+    for m in matches:
+        for side in ("blue", "red"):
+            for pi in m.get(f"{side}_team", []):
+                if (m["id"], pi.get("puuid")) in replayed:
+                    pi["mmr_delta"] = replayed[(m["id"], pi["puuid"])]
+
+    return save_players_and_matches(
+        list(player_map.values()), matches,
+        commit_msg="update: recalculate all inhouse ELO from match history",
     )
 
 
@@ -2360,6 +2369,14 @@ def show_match_scoreboard(match: dict, highlight_puuid: str = "", names: dict | 
         else:
             dmg_html = "<span style='color:#CBD5E1;'>-</span>"
 
+        md = pi.get("mmr_delta")
+        if md is None:
+            mmr_html = "<span style='color:#CBD5E1;'>-</span>"
+        else:
+            m_color = "#16A34A" if md > 0 else "#DC2626" if md < 0 else "#64748B"
+            md_txt = f"{md:+d}" if md else "0"
+            mmr_html = f"<b style='color:{m_color};'>{md_txt}</b>"
+
         name_w = "font-weight:800;" if is_hl else "font-weight:600;"
         pos_kr = POSITION_KR.get(pos, pos)
         return (
@@ -2369,6 +2386,7 @@ def show_match_scoreboard(match: dict, highlight_puuid: str = "", names: dict | 
             f"{name}<span style='color:#94A3B8;font-size:0.75rem;font-weight:400;'>#{tag}</span>"
             f"{_highlight_badges(s)}</td>"
             f"<td style='padding:0.35rem 0.5rem;text-align:center;color:#64748B;white-space:nowrap;'>{pos_kr}</td>"
+            f"<td style='padding:0.35rem 0.5rem;text-align:center;white-space:nowrap;'>{mmr_html}</td>"
             f"<td style='padding:0.35rem 0.5rem;text-align:center;white-space:nowrap;'>{kda_str}</td>"
             f"<td style='padding:0.35rem 0.5rem;text-align:center;'>{kda_ratio}</td>"
             f"<td style='padding:0.35rem 0.8rem;text-align:right;'>{dmg_html}</td>"
@@ -2397,11 +2415,12 @@ def show_match_scoreboard(match: dict, highlight_puuid: str = "", names: dict | 
             f"<span style='margin-left:auto;'>{objectives_html(objectives.get(side, {}))}</span>"
             f"</div>"
             f"<div style='overflow-x:auto;'>"
-            f"<table style='width:100%;border-collapse:collapse;min-width:{720 if has_ext else 460}px;'>"
+            f"<table style='width:100%;border-collapse:collapse;min-width:{790 if has_ext else 530}px;'>"
             f"<thead><tr>"
             f"<th {th}></th>"
             f"<th {th}>플레이어</th>"
             f"<th style='padding:0.28rem 0.5rem;text-align:center;font-size:0.73rem;font-weight:600;color:#64748B;background:#F8FAFC;'>포지션</th>"
+            f"<th style='{th_c}text-align:center;' title='이 경기로 오르거나 내린 내전 MMR 점수'>MMR 변동</th>"
             f"<th style='padding:0.28rem 0.5rem;text-align:center;font-size:0.73rem;font-weight:600;color:#64748B;background:#F8FAFC;'>K / D / A</th>"
             f"<th style='padding:0.28rem 0.5rem;text-align:center;font-size:0.73rem;font-weight:600;color:#64748B;background:#F8FAFC;'>KDA</th>"
             f"<th style='padding:0.28rem 0.8rem;text-align:right;font-size:0.73rem;font-weight:600;color:#64748B;background:#F8FAFC;'>딜량</th>"
@@ -2435,6 +2454,9 @@ def show_match_scoreboard(match: dict, highlight_puuid: str = "", names: dict | 
         f"{dur_html}{_team_block('blue')}{_team_block('red')}{ban_html}",
         unsafe_allow_html=True,
     )
+    if not any("mmr_delta" in pi for side in ("blue", "red") for pi in match.get(f"{side}_team", [])):
+        st.caption("※ 경기별 MMR 변동을 기록하기 전에 등록된 경기라 MMR 변동이 비어 있어요. "
+                   "(관리자 화면의 'ELO 전체 재계산'을 하면 채워져요)")
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -4126,7 +4148,8 @@ with tab3:
                             st.error("저장 중 오류가 발생했습니다.")
             with c_elo:
                 if st.button("🎯 ELO 전체 재계산", use_container_width=True,
-                             help="전체 매치 기록을 처음부터 ELO로 재시뮬레이션합니다"):
+                             help="전체 매치 기록을 처음부터 ELO로 재시뮬레이션합니다. "
+                                  "경기 상세에 표시되는 경기별 MMR 변동도 다시 계산한 값으로 바뀝니다"):
                     with st.spinner("ELO 재계산 중..."):
                         ok = recalculate_all_elo()
                     if ok:
