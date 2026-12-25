@@ -83,16 +83,16 @@
       "solo_tier": "EMERALD",
       "solo_rank": "III",
       "solo_lp": 70,
-      "mmr": 2005,
+      "mmr": 1992,
       "inhouse_stats": {
         "win": 65,
-        "loss": 79,
+        "loss": 80,
         "positions": {
           "TOP": 37,
           "JNG": 43,
           "MID": 10,
           "ADC": 23,
-          "SUP": 31
+          "SUP": 32
         },
         "position_wins": {
           "TOP": 15,
@@ -121,7 +121,7 @@
           },
           "SUP": {
             "노틸러스": 8,
-            "레오나": 1,
+            "레오나": 2,
             "블리츠크랭크": 2,
             "트위치": 1,
             "파이크": 2,
@@ -177,7 +177,7 @@
         }
       },
       "solo_mmr": 2170,
-      "inhouse_delta": -165
+      "inhouse_delta": -178
     },
     {
       "name": "미친과학자",
@@ -186,15 +186,15 @@
       "solo_tier": "GOLD",
       "solo_rank": "IV",
       "solo_lp": 10,
-      "mmr": 1297,
+      "mmr": 1284,
       "inhouse_stats": {
         "win": 69,
-        "loss": 59,
+        "loss": 60,
         "positions": {
           "TOP": 45,
           "JNG": 37,
           "MID": 6,
-          "ADC": 20,
+          "ADC": 21,
           "SUP": 20
         },
         "position_wins": {
@@ -243,7 +243,7 @@
           },
           "ADC": {
             "이즈리얼": 4,
-            "케이틀린": 6,
+            "케이틀린": 7,
             "애니": 1,
             "애쉬": 1,
             "자야": 3,
@@ -265,7 +265,7 @@
         }
       },
       "solo_mmr": 1210,
-      "inhouse_delta": 87
+      "inhouse_delta": 74
     },
     {
       "name": "벌레에용",
@@ -373,12 +373,12 @@
       "solo_tier": "GOLD",
       "solo_rank": "IV",
       "solo_lp": 35,
-      "mmr": 1067,
+      "mmr": 1054,
       "inhouse_stats": {
         "win": 15,
-        "loss": 24,
+        "loss": 25,
         "positions": {
-          "TOP": 3,
+          "TOP": 4,
           "JNG": 27,
           "MID": 2,
           "ADC": 0,
@@ -424,12 +424,13 @@
           "TOP": {
             "나서스": 1,
             "다리우스": 1,
-            "잭스": 1
+            "잭스": 1,
+            "오른": 1
           }
         }
       },
       "solo_mmr": 1235,
-      "inhouse_delta": -168
+      "inhouse_delta": -181
     },
     {
       "name": "엄마찾는둘리",
@@ -517,28 +518,28 @@
       "solo_tier": "GOLD",
       "solo_rank": "II",
       "solo_lp": 0,
-      "mmr": 1478,
+      "mmr": 1491,
       "source_type": "SOLO",
       "inhouse_stats": {
-        "win": 31,
+        "win": 32,
         "loss": 27,
         "positions": {
           "TOP": 0,
           "JNG": 0,
-          "MID": 20,
+          "MID": 21,
           "ADC": 30,
           "SUP": 8
         },
         "position_wins": {
           "TOP": 0,
           "JNG": 0,
-          "MID": 11,
+          "MID": 12,
           "ADC": 14,
           "SUP": 6
         },
         "position_champions": {
           "MID": {
-            "신드라": 1,
+            "신드라": 2,
             "리산드라": 1,
             "오리아나": 1,
             "말자하": 3,
@@ -575,7 +576,7 @@
         }
       },
       "solo_mmr": 1400,
-      "inhouse_delta": 78
+      "inhouse_delta": 91
     },
     {
       "name": "지 혜",
@@ -661,20 +662,20 @@
       "solo_tier": "EMERALD",
       "solo_rank": "IV",
       "solo_lp": 20,
-      "mmr": 2222,
+      "mmr": 2235,
       "source_type": "SOLO",
       "inhouse_stats": {
-        "win": 77,
+        "win": 78,
         "loss": 71,
         "positions": {
-          "TOP": 52,
+          "TOP": 53,
           "JNG": 36,
           "MID": 19,
           "ADC": 36,
           "SUP": 5
         },
         "position_wins": {
-          "TOP": 28,
+          "TOP": 29,
           "JNG": 23,
           "MID": 9,
           "ADC": 16,
@@ -724,7 +725,7 @@
             "판테온": 3,
             "피오라": 3,
             "요릭": 5,
-            "사이온": 1,
+            "사이온": 2,
             "럼블": 1,
             "일라오이": 1,
             "잭스": 3,
@@ -771,7 +772,7 @@
         }
       },
       "solo_mmr": 2020,
-      "inhouse_delta": 202
+      "inhouse_delta": 215
     },
     {
       "name": "IlIlIlIIll",
@@ -863,23 +864,23 @@
       "solo_rank": "IV",
       "solo_lp": 3,
       "solo_mmr": 2003,
-      "mmr": 1964,
+      "mmr": 1977,
       "source_type": "SOLO",
       "inhouse_stats": {
-        "win": 20,
+        "win": 21,
         "loss": 27,
         "positions": {
           "TOP": 5,
           "JNG": 4,
           "MID": 6,
-          "ADC": 26,
+          "ADC": 27,
           "SUP": 6
         },
         "position_wins": {
           "TOP": 3,
           "JNG": 2,
           "MID": 1,
-          "ADC": 13,
+          "ADC": 14,
           "SUP": 1
         },
         "position_champions": {
@@ -893,7 +894,7 @@
             "미스 포츈": 2,
             "직스": 3,
             "트리스타나": 3,
-            "아펠리오스": 2
+            "아펠리오스": 3
           },
           "MID": {
             "제라스": 1,
@@ -922,7 +923,7 @@
           }
         }
       },
-      "inhouse_delta": -39
+      "inhouse_delta": -26
     },
     {
       "name": "물단지",
@@ -932,24 +933,24 @@
       "solo_rank": "IV",
       "solo_lp": 32,
       "solo_mmr": 1632,
-      "mmr": 1554,
+      "mmr": 1567,
       "source_type": "SOLO",
       "inhouse_stats": {
-        "win": 20,
+        "win": 21,
         "loss": 23,
         "positions": {
           "TOP": 24,
           "JNG": 5,
           "MID": 0,
           "ADC": 2,
-          "SUP": 12
+          "SUP": 13
         },
         "position_wins": {
           "TOP": 9,
           "JNG": 1,
           "MID": 0,
           "ADC": 1,
-          "SUP": 9
+          "SUP": 10
         },
         "position_champions": {
           "TOP": {
@@ -984,11 +985,12 @@
             "세라핀": 1,
             "스웨인": 1,
             "탐 켄치": 1,
-            "밀리오": 1
+            "밀리오": 1,
+            "파이크": 1
           }
         }
       },
-      "inhouse_delta": -78
+      "inhouse_delta": -65
     },
     {
       "name": "호브론 제임스",
@@ -1152,21 +1154,21 @@
       "solo_rank": "I",
       "solo_lp": 94,
       "solo_mmr": 1594,
-      "mmr": 1694,
+      "mmr": 1707,
       "source_type": "SOLO",
       "inhouse_stats": {
-        "win": 39,
+        "win": 40,
         "loss": 30,
         "positions": {
           "TOP": 2,
-          "JNG": 44,
+          "JNG": 45,
           "MID": 17,
           "ADC": 6,
           "SUP": 0
         },
         "position_wins": {
           "TOP": 0,
-          "JNG": 29,
+          "JNG": 30,
           "MID": 8,
           "ADC": 2,
           "SUP": 0
@@ -1205,7 +1207,7 @@
             "자르반 4세": 1,
             "마오카이": 1,
             "제드": 1,
-            "그라가스": 1,
+            "그라가스": 2,
             "에코": 1,
             "볼리베어": 1
           },
@@ -1221,7 +1223,7 @@
           }
         }
       },
-      "inhouse_delta": 100
+      "inhouse_delta": 113
     },
     {
       "name": "마나많아",
@@ -1231,15 +1233,15 @@
       "solo_rank": "III",
       "solo_lp": 31,
       "solo_mmr": 2131,
-      "mmr": 2050,
+      "mmr": 2037,
       "source_type": "NONE",
       "inhouse_stats": {
         "win": 42,
-        "loss": 46,
+        "loss": 47,
         "positions": {
           "TOP": 4,
           "JNG": 24,
-          "MID": 15,
+          "MID": 16,
           "ADC": 2,
           "SUP": 43
         },
@@ -1296,7 +1298,7 @@
           "MID": {
             "카사딘": 4,
             "베이가": 4,
-            "애니비아": 1,
+            "애니비아": 2,
             "블라디미르": 1,
             "아우렐리온 솔": 3,
             "판테온": 1,
@@ -1304,7 +1306,7 @@
           }
         }
       },
-      "inhouse_delta": -81
+      "inhouse_delta": -94
     },
     {
       "name": "잭스 버프좀",
@@ -1713,14 +1715,14 @@
       "solo_rank": "III",
       "solo_lp": 35,
       "solo_mmr": 1335,
-      "mmr": 1280,
+      "mmr": 1267,
       "source_type": "SOLO",
       "inhouse_stats": {
         "win": 0,
-        "loss": 3,
+        "loss": 4,
         "positions": {
           "TOP": 1,
-          "JNG": 0,
+          "JNG": 1,
           "MID": 0,
           "ADC": 2,
           "SUP": 0
@@ -1739,10 +1741,13 @@
           "ADC": {
             "카이사": 1,
             "진": 1
+          },
+          "JNG": {
+            "녹턴": 1
           }
         }
       },
-      "inhouse_delta": -55
+      "inhouse_delta": -68
     }
   ]
 }
