@@ -49,6 +49,27 @@ POSITION_KR = {"TOP": "탑", "JNG": "정글", "MID": "미드", "ADC": "원딜", 
 
 # ELO K 팩터: 팀 MMR이 균등할 때 한 판 ±20점. 팀 격차가 클수록 ±9~31점 범위
 ELO_K = 40
+# 신뢰도 보정: 내전 첫 경기는 K=60으로 크게 움직이고, 10판에 걸쳐 K=40까지 줄어듦
+ELO_K_NEW = 60
+ELO_K_SETTLE_GAMES = 10
+
+
+def elo_k(games_before: int) -> float:
+    """이 경기 전까지 치른 내전 판수에 따른 K (판수가 적을수록 실력이 덜 확실하므로 크게 움직임)"""
+    left = max(0, ELO_K_SETTLE_GAMES - games_before)
+    return ELO_K + (ELO_K_NEW - ELO_K) * left / ELO_K_SETTLE_GAMES
+
+
+def games_before_counts(matches: list, date_str: str, exclude_id: str | None = None) -> dict:
+    """date_str보다 먼저 치른 경기 수 {puuid: 판수} — 지난 경기를 나중에 등록·수정해도 경기 시각 기준으로 셈"""
+    counts: dict[str, int] = {}
+    for m in matches:
+        if m.get("id") == exclude_id or m.get("date", "") >= date_str:
+            continue
+        for side in ("blue", "red"):
+            for pi in m.get(f"{side}_team", []):
+                counts[pi.get("puuid")] = counts.get(pi.get("puuid"), 0) + 1
+    return counts
 
 # 티어+랭크별 MMR (base + rank_offset + 평균 LP 50)
 # 각 항목: (표시 레이블, tier, rank, mmr)
@@ -857,6 +878,7 @@ def record_match_batch(blue_team, red_team, winner, positions,
     red_avg  = _team_avg(red_team)
     exp_blue = 1 / (1 + 10 ** ((red_avg - blue_avg) / 400))
     elo_exp  = {"blue": exp_blue, "red": 1 - exp_blue}
+    played = games_before_counts(matches, match_record["date"])
 
     for side, team in [("blue", blue_team), ("red", red_team)]:
         is_win = side == winner
@@ -889,7 +911,7 @@ def record_match_batch(blue_team, red_team, winner, positions,
                 if "inhouse_delta" not in p:
                     p["inhouse_delta"] = p.get("mmr", solo_mmr) - solo_mmr
                 actual = 1 if is_win else 0
-                elo_delta = round(ELO_K * (actual - elo_exp[side]))
+                elo_delta = round(elo_k(played.get(puuid, 0)) * (actual - elo_exp[side]))
                 p["inhouse_delta"] += elo_delta
                 p["mmr"] = max(0, solo_mmr + p["inhouse_delta"])
             else:
@@ -989,6 +1011,8 @@ def update_match(old_match: dict, new_match: dict) -> bool:
     r_avg = _avg("red")
     exp_b = 1 / (1 + 10 ** ((r_avg - b_avg) / 400))
     elo_exp = {"blue": exp_b, "red": 1 - exp_b}
+    all_matches = load_matches()
+    played = games_before_counts(all_matches, new_match["date"], exclude_id=new_match["id"])
 
     for side in ["blue", "red"]:
         is_win = side == winner
@@ -1021,12 +1045,11 @@ def update_match(old_match: dict, new_match: dict) -> bool:
             if "inhouse_delta" not in p:
                 p["inhouse_delta"] = p.get("mmr", solo_mmr) - solo_mmr
             actual = 1 if is_win else 0
-            elo_delta = round(ELO_K * (actual - elo_exp[side]))
+            elo_delta = round(elo_k(played.get(puuid, 0)) * (actual - elo_exp[side]))
             p["inhouse_delta"] += elo_delta
             p["mmr"] = max(0, solo_mmr + p["inhouse_delta"])
             pi["mmr_delta"] = elo_delta
 
-    all_matches = load_matches()
     updated = [new_match if m["id"] == new_match["id"] else m for m in all_matches]
     return save_players_and_matches(list(player_map.values()), updated,
                                     commit_msg=f"update: edit match {new_match['id']}")
@@ -1095,6 +1118,7 @@ def replay_inhouse_elo(matches: list, puuids) -> tuple[dict, dict]:
     반환: (플레이어별 최종 변동 {puuid: 누적 변동},
            플레이어별 경기 기록 {puuid: [(경기, 이번 경기 변동, 누적 변동)]} — 오래된 경기부터)"""
     delta = {pid: 0 for pid in puuids}
+    played = {pid: 0 for pid in puuids}
     history: dict[str, list] = {pid: [] for pid in puuids}
     for match in reversed(matches):
         avg = {}
@@ -1111,7 +1135,8 @@ def replay_inhouse_elo(matches: list, puuids) -> tuple[dict, dict]:
                 pid = pi.get("puuid")
                 if pid not in delta:
                     continue
-                d = round(ELO_K * (actual - elo_exp[side]))
+                d = round(elo_k(played[pid]) * (actual - elo_exp[side]))
+                played[pid] += 1
                 delta[pid] += d
                 history[pid].append((match, d, delta[pid]))
     return delta, history
@@ -2736,7 +2761,8 @@ def _render_mmr_history(player: dict, matches: list, players: list) -> None:
             "경기 기록을 경기 시각 순서대로 다시 계산한 값이에요.")
     if diff:
         note += (f" 지금 내전 MMR({player.get('mmr', 0):,})과 {abs(diff)}점 차이가 나는데, 지난 경기를 나중에 "
-                 "등록해 계산 순서가 달라졌기 때문이에요. 관리자 화면의 'ELO 전체 재계산'을 누르면 같아져요.")
+                 "등록했거나 MMR 계산 방식이 바뀐 뒤 아직 다시 계산하지 않았기 때문이에요. "
+                 "관리자 화면의 'ELO 전체 재계산'을 누르면 같아져요.")
     st.caption(note)
     with st.expander("경기별 MMR 표로 보기"):
         st.dataframe(
