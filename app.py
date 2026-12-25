@@ -826,6 +826,9 @@ def record_match_batch(blue_team, red_team, winner, positions,
     matches = load_matches()
     if match_id and any(m.get("id") == match_id for m in matches):
         return "duplicate"
+    lcu_gid = (extra or {}).get("lcu_game_id")
+    if lcu_gid and any(str(m.get("lcu_game_id")) == str(lcu_gid) for m in matches):
+        return "duplicate"
     players = load_players()
     if not players:
         return "error"
@@ -1429,6 +1432,7 @@ def build_lcu_import_plan(data: dict, players: list, matches: list,
                 m_sets = ({p["puuid"] for p in m.get("blue_team", [])},
                           {p["puuid"] for p in m.get("red_team", [])})
                 if blue_set in m_sets and timedelta(0) <= m_dt - game_dt <= timedelta(hours=12):
+                    plan["possible_dup"] = True
                     plan["warnings"].append(
                         f"같은 팀 구성의 경기가 {m['date']}에 이미 등록되어 있습니다 (경기 ID {m['id']}). "
                         "중복 등록이 아닌지 확인해주세요."
@@ -1472,7 +1476,38 @@ def _apply_lcu_plan(plan: dict, champ_options: list) -> None:
         "game_id": plan["game_id"], "date": plan["date"], "duration_min": plan["duration_min"],
         "duration_sec": plan.get("duration_sec", 0), "objectives": plan.get("objectives", {}),
     }
-    ss["lcu_uploader_gen"] = ss.get("lcu_uploader_gen", 0) + 1  # 업로드 파일/미리보기 비우기
+
+
+def _register_lcu_plan(plan: dict, champ_options: list) -> tuple[str, str]:
+    """불러온 경기를 입력 폼을 거치지 않고 바로 등록. '전적 등록' 버튼과 같은 내용으로 저장한다.
+    반환: (record_match_batch 결과, 경기 ID)"""
+    valid = set(champ_options)
+    positions, champions, stats = {}, {}, {}
+    for slot in plan["blue"] + plan["red"]:
+        pu = slot["player"]["puuid"]
+        positions[pu] = slot["position"]
+        if slot["champion"] and slot["champion"] in valid:
+            champions[pu] = slot["champion"]
+        s = {
+            "kills": min(slot["kills"], 99), "deaths": min(slot["deaths"], 99),
+            "assists": min(slot["assists"], 99), "damage": min(slot["damage"], 200000),
+            **slot.get("ext", {}),
+        }
+        if any(v > 0 for v in s.values()):
+            stats[pu] = s
+    bans = {side: [b for b in plan["bans"][side] if b in valid][:5] for side in ("blue", "red")}
+    extra = {"lcu_game_id": plan["game_id"]}
+    if plan.get("duration_sec"):
+        extra["duration"] = plan["duration_sec"]
+    if any(plan.get("objectives", {}).values()):
+        extra["objectives"] = plan["objectives"]
+    match_id = str(uuid.uuid4())[:8]
+    result = record_match_batch(
+        [s["player"] for s in plan["blue"]], [s["player"] for s in plan["red"]],
+        plan["winner"], positions, champions, bans,
+        player_stats=stats or None, match_date=plan["date"], extra=extra, match_id=match_id,
+    )
+    return result, match_id
 
 
 def _reset_admin_form() -> None:
@@ -1559,6 +1594,158 @@ def _lcu_preview_html(plan: dict) -> str:
     return html
 
 
+def _lcu_map_key(gid, rid: str) -> str:
+    """관리자가 직접 연결한 아이디(부캐 등) 선택칸의 위젯 키"""
+    return f"lcu_map_{gid}_{rid}"
+
+
+def _render_lcu_plan_detail(plan: dict, players: list, champ_list: list) -> None:
+    """경기 하나: 미리보기 + 미등록 아이디 연결 + 오류/경고 + 입력 폼 불러오기 버튼"""
+    ss = st.session_state
+    gid = plan.get("game_id")
+    if plan["blue"] or plan["red"]:
+        st.markdown(_lcu_preview_html(plan), unsafe_allow_html=True)
+    if plan["manual_candidates"]:
+        st.markdown("**🔗 등록되지 않은 아이디 연결**")
+        st.caption(
+            "등록된 플레이어가 다른 아이디(부캐 등)로 플레이한 경우, "
+            "이번 경기에 한해 그 플레이어로 연결해 등록할 수 있습니다."
+        )
+        auto_labels = {
+            f"{sl['player']['name']}#{sl['player'].get('tag', '')}"
+            for sl in plan["blue"] + plan["red"]
+            if sl["player"] is not None and sl["matched_by"] == "auto"
+        }
+        map_options = [""] + [
+            f"{p['name']}#{p.get('tag', '')}" for p in players
+            if f"{p['name']}#{p.get('tag', '')}" not in auto_labels
+        ]
+        for rid in plan["manual_candidates"]:
+            if ss.get(_lcu_map_key(gid, rid)) not in map_options:
+                ss.pop(_lcu_map_key(gid, rid), None)
+            st.selectbox(
+                f"게임 아이디 {rid} →", map_options, key=_lcu_map_key(gid, rid),
+                format_func=lambda x: x or "연결할 플레이어 선택",
+            )
+    for e in plan["errors"]:
+        st.error(e)
+    for w in plan["warnings"]:
+        st.warning(w)
+    st.button(
+        "✏️ 입력 폼으로 불러오기 (포지션 등을 고쳐서 등록)",
+        disabled=bool(plan["errors"]),
+        on_click=_apply_lcu_plan, args=(plan, champ_list),
+        key=f"lcu_apply_{gid}",
+    )
+
+
+def _clear_lcu_uploads() -> None:
+    """(버튼 콜백) 올린 경기 파일 목록 비우기"""
+    st.session_state["lcu_uploader_gen"] = st.session_state.get("lcu_uploader_gen", 0) + 1
+
+
+def _bulk_register_lcu(plans: list, champ_list: list) -> None:
+    """확인이 끝난 경기들을 오래된 경기부터 차례로 등록 (MMR 변동이 경기 순서대로 쌓이도록)"""
+    msgs, new_ids = [], []
+    bar = st.progress(0.0, text="전적 등록 중... (경기마다 GitHub 저장에 몇 초씩 걸려요)")
+    for i, plan in enumerate(plans):
+        result, mid = _register_lcu_plan(plan, champ_list)
+        if result == "ok":
+            new_ids.append(mid)
+        elif result == "duplicate":
+            msgs.append(("warn", f"{plan['date']} 경기는 이미 등록되어 있어 건너뛰었어요."))
+        else:
+            left = len(plans) - i
+            msgs.append(("error", f"{plan['date']} 경기 등록 중 오류가 발생했어요. 이 경기부터 {left}경기는 "
+                                  "저장되지 않았으니 다시 시도해 주세요."))
+            break
+        bar.progress((i + 1) / len(plans), text=f"전적 등록 중... ({i + 1}/{len(plans)})")
+    bar.empty()
+    st.cache_data.clear()
+    if new_ids:
+        msgs.insert(0, ("ok", f"✅ {len(new_ids)}경기를 등록했어요!"))
+        for mid in new_ids:
+            auto_summarize_new_match(mid)
+    st.session_state["lcu_bulk_flash"] = msgs
+    st.rerun()
+
+
+def _render_lcu_games(files: list, players: list, champ_list: list) -> None:
+    """올린 경기 파일들 → 경기별 상태·미리보기 + 한 번에 등록"""
+    ss = st.session_state
+    games: dict[str, dict] = {}  # 같은 경기 파일을 두 번 올려도 한 번만
+    for f in files:
+        try:
+            data = json.loads(f.getvalue().decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            st.error(f"{f.name}: JSON 파일을 읽을 수 없습니다.")
+            continue
+        if not isinstance(data, dict) or data.get("format") != LCU_EXPORT_FORMAT:
+            st.error(f"{f.name}: 롤 클라이언트 내보내기 파일(custom_game_*.json)이 아닙니다.")
+            continue
+        games.setdefault(str(data.get("gameId")), data)
+    if not games:
+        return
+
+    matches = get_matches_cached()
+    registered = {str(m["lcu_game_id"]) for m in matches if m.get("lcu_game_id")}
+    loaded = str((ss.get("lcu_import_meta") or {}).get("game_id"))
+    rows = []  # (gid, data, plan, status)
+    with st.spinner("플레이어 확인 중..."):
+        for gid, data in sorted(games.items(), key=lambda kv: kv[1].get("gameCreation") or 0):
+            if gid in registered:
+                rows.append((gid, data, None, "done"))
+                continue
+            rids = [f"{lp.get('gameName', '')}#{lp.get('tagLine', '')}" for lp in data.get("players", [])]
+            overrides = {r: ss[_lcu_map_key(gid, r)] for r in rids if ss.get(_lcu_map_key(gid, r))}
+            plan = build_lcu_import_plan(data, players, matches, overrides)
+            if gid == loaded:
+                status = "loaded"
+            elif plan["errors"] or plan.get("possible_dup"):
+                status = "check"
+            else:
+                status = "ready"
+            rows.append((gid, data, plan, status))
+
+    labels = {"ready": ("🟢", "바로 등록 가능"), "check": ("⚠️", "확인 필요"),
+              "loaded": ("📝", "입력 폼에 불러옴"), "done": ("✅", "이미 등록됨")}
+    counts = {s: sum(1 for r in rows if r[3] == s) for s in labels}
+    st.markdown(" · ".join(
+        [f"올린 경기 **{len(rows)}개**"]
+        + [f"{icon} {text} {counts[s]}" for s, (icon, text) in labels.items() if counts[s]]
+    ))
+
+    winner_kr = {"blue": "블루 승", "red": "레드 승"}
+    for gid, data, plan, status in rows:
+        icon, text = labels[status]
+        with st.container(border=True):
+            st.markdown(
+                f"{icon} **{data.get('date', '-')}** · {int(data.get('gameDuration') or 0) // 60}분 · "
+                f"{winner_kr.get(data.get('winner'), '승패 ?')} — {text}"
+            )
+            if status == "done":
+                st.caption(f"게임 ID {gid} · 이미 등록된 경기라 건너뜁니다.")
+            elif status == "loaded":
+                st.caption(f"게임 ID {gid} · 아래 입력 폼에서 확인한 뒤 '전적 등록'을 눌러주세요.")
+            else:
+                st.caption(f"게임 ID {gid}")
+                _render_lcu_plan_detail(plan, players, champ_list)
+
+    ready = [r[2] for r in rows if r[3] == "ready"]
+    c_bulk, c_clear = st.columns([3, 1])
+    clicked = ready and c_bulk.button(
+        f"⚡ 바로 등록 가능한 {len(ready)}경기 한 번에 등록", type="primary",
+        use_container_width=True, key="lcu_bulk",
+    )
+    c_clear.button("🧹 올린 파일 비우기", on_click=_clear_lcu_uploads,
+                   use_container_width=True, key="lcu_clear")
+    if ready:
+        st.caption("포지션은 추정값이에요. 틀린 경기는 '✏️ 입력 폼으로 불러오기'로 고쳐서 등록하거나, "
+                   "등록 후 '📋 경기 기록' 탭에서 수정할 수 있어요.")
+    if clicked:
+        _bulk_register_lcu(ready, champ_list)
+
+
 def render_lcu_import(players: list, champ_list: list) -> None:
     """관리자 전적 입력 상단: 롤 클라이언트 경기 파일 업로드 → 미리보기 → 폼 자동 채우기"""
     ss = st.session_state
@@ -1566,9 +1753,11 @@ def render_lcu_import(players: list, champ_list: list) -> None:
         st.markdown(
             "1. **처음 한 번:** 아래 두 파일을 받아 같은 폴더에 둡니다. (PC에 Python 3 필요)\n"
             "2. 내전이 끝나면 **롤 클라이언트에 로그인된 상태**에서 `export_custom_game.bat`을 더블클릭 → "
-            "경기 번호 선택 → 다운로드 폴더에 `custom_game_<번호>.json`이 생깁니다.\n"
-            "3. 그 파일을 아래에 올리고 내용을 확인한 뒤 **입력 폼 채우기** → 포지션 확인 → **전적 등록**"
+            "경기 번호 입력 (여러 경기는 `1-4`, `1,3,5`처럼) → 다운로드 폴더에 `custom_game_<번호>.json` 파일들이 생깁니다.\n"
+            "3. 그 파일들을 아래에 **한꺼번에** 올리고 내용을 확인한 뒤 **⚡ 한 번에 등록** "
+            "(포지션을 고쳐야 하는 경기는 **✏️ 입력 폼으로 불러오기**)"
         )
+        st.caption("※ 예전에 받은 lcu_export.py는 한 번에 한 경기만 저장돼요. 여러 경기를 저장하려면 아래에서 다시 받아주세요.")
         d1, d2, _ = st.columns([1.3, 1.6, 3])
         script_path = TOOLS_DIR / "lcu_export.py"
         bat_path = TOOLS_DIR / "export_custom_game.bat"
@@ -1585,69 +1774,14 @@ def render_lcu_import(players: list, champ_list: list) -> None:
                 use_container_width=True,
             )
 
-        up = st.file_uploader(
-            "경기 파일 (custom_game_*.json)", type=["json"],
-            key=f"lcu_file_{ss.get('lcu_uploader_gen', 0)}",
+        files = st.file_uploader(
+            "경기 파일 (custom_game_*.json) — 여러 개를 한 번에 올릴 수 있어요", type=["json"],
+            accept_multiple_files=True, key=f"lcu_file_{ss.get('lcu_uploader_gen', 0)}",
         )
-        if up is not None:
-            try:
-                data = json.loads(up.getvalue().decode("utf-8-sig"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                st.error("JSON 파일을 읽을 수 없습니다.")
-                data = None
-            if data is not None:
-                # 관리자가 직접 연결한 아이디 (부캐 등) — 아래 선택칸의 값
-                gid = data.get("gameId") if isinstance(data, dict) else None
-
-                def _map_key(rid: str) -> str:
-                    return f"lcu_map_{gid}_{rid}"
-
-                file_rids = [
-                    f"{lp.get('gameName', '')}#{lp.get('tagLine', '')}"
-                    for lp in (data.get("players", []) if isinstance(data, dict) else [])
-                ]
-                overrides = {rid: ss[_map_key(rid)] for rid in file_rids if ss.get(_map_key(rid))}
-                with st.spinner("플레이어 확인 중..."):
-                    plan = build_lcu_import_plan(data, players, get_matches_cached(), overrides)
-                if plan.get("game_id"):
-                    st.markdown(
-                        f"**{plan.get('date', '-')}** · {plan.get('duration_min', 0)}분 · "
-                        f"게임 ID `{plan['game_id']}`"
-                    )
-                if plan["blue"] or plan["red"]:
-                    st.markdown(_lcu_preview_html(plan), unsafe_allow_html=True)
-                if plan["manual_candidates"]:
-                    st.markdown("**🔗 등록되지 않은 아이디 연결**")
-                    st.caption(
-                        "등록된 플레이어가 다른 아이디(부캐 등)로 플레이한 경우, "
-                        "이번 경기에 한해 그 플레이어로 연결해 등록할 수 있습니다."
-                    )
-                    auto_labels = {
-                        f"{sl['player']['name']}#{sl['player'].get('tag', '')}"
-                        for sl in plan["blue"] + plan["red"]
-                        if sl["player"] is not None and sl["matched_by"] == "auto"
-                    }
-                    map_options = [""] + [
-                        f"{p['name']}#{p.get('tag', '')}" for p in players
-                        if f"{p['name']}#{p.get('tag', '')}" not in auto_labels
-                    ]
-                    for rid in plan["manual_candidates"]:
-                        if ss.get(_map_key(rid)) not in map_options:
-                            ss.pop(_map_key(rid), None)
-                        st.selectbox(
-                            f"게임 아이디 {rid} →", map_options, key=_map_key(rid),
-                            format_func=lambda x: x or "연결할 플레이어 선택",
-                        )
-                for e in plan["errors"]:
-                    st.error(e)
-                for w in plan["warnings"]:
-                    st.warning(w)
-                st.button(
-                    "✅ 이 내용으로 입력 폼 채우기", type="primary",
-                    disabled=bool(plan["errors"]),
-                    on_click=_apply_lcu_plan, args=(plan, champ_list),
-                    key="lcu_apply",
-                )
+        for kind, msg in ss.pop("lcu_bulk_flash", []):
+            {"ok": st.success, "warn": st.warning}.get(kind, st.error)(msg)
+        if files:
+            _render_lcu_games(files, players, champ_list)
 
     meta = ss.get("lcu_import_meta")
     if meta:

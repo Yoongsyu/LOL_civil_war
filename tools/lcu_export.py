@@ -4,7 +4,7 @@ lcu_export.py
 내전 관리 시스템 관리자 페이지에 업로드할 JSON 파일로 저장합니다.
 
 사용법 (롤 클라이언트에 로그인된 PC에서):
-    python lcu_export.py            # 최근 내전 목록을 보여주고 선택
+    python lcu_export.py            # 최근 내전 목록을 보여주고 선택 (예: 1 / 1-4 / 1,3,5)
     python lcu_export.py --latest   # 가장 최근 내전을 바로 저장
 
 - 외부 패키지가 필요 없습니다 (Python 3.9+ 표준 라이브러리만 사용).
@@ -212,6 +212,56 @@ def _default_out_dir() -> Path:
     return downloads if downloads.is_dir() else Path.cwd()
 
 
+def parse_selection(text: str, max_n: int) -> list[int]:
+    """'1' / '1,3,5' / '1-4' / '1~4' / '1 3 5' → 0부터 시작하는 인덱스 목록 (오래된 경기부터)"""
+    text = re.sub(r"\s*[-~]\s*", "-", text.strip())
+    picked: set[int] = set()
+    for part in re.split(r"[,\s]+", text):
+        if not part:
+            continue
+        rng = re.fullmatch(r"(\d+)-(\d+)", part)
+        if rng:
+            lo, hi = sorted((int(rng.group(1)), int(rng.group(2))))
+            nums = range(lo, hi + 1)
+        elif part.isdigit():
+            nums = [int(part)]
+        else:
+            raise ValueError(part)
+        for n in nums:
+            if not 1 <= n <= max_n:
+                raise ValueError(part)
+            picked.add(n - 1)
+    # 목록은 최신순이므로, 큰 번호(오래된 경기)부터 저장되도록 뒤집는다
+    return sorted(picked, reverse=True)
+
+
+def save_game(lcu: LcuClient, game_id, out_dir: Path, champ_names: dict, dump_raw: bool) -> Path:
+    detail = lcu.get(f"/lol-match-history/v1/games/{game_id}")
+    export = build_export(detail)
+
+    out_path = out_dir / f"custom_game_{game_id}.json"
+    out_path.write_text(json.dumps(export, ensure_ascii=False, indent=2), encoding="utf-8")
+    if dump_raw:
+        (out_dir / f"custom_game_{game_id}_raw.json").write_text(
+            json.dumps(detail, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+    win_kr = {"blue": "블루팀", "red": "레드팀"}.get(export["winner"], "알 수 없음")
+    print(f"\n저장 완료: {out_path}")
+    print(f"  경기 시각: {export['date']}  |  {export['gameDuration'] // 60}분  |  승리: {win_kr}")
+    for side, side_kr in (("blue", "블루"), ("red", "레드")):
+        names = [
+            f"{p['gameName']}({champ_names.get(p['championId'], p['championId'])})"
+            for p in export["players"] if p["team"] == side
+        ]
+        print(f"  {side_kr}: {', '.join(names)}")
+    if len(export["players"]) != 10:
+        print(f"  [주의] 참가자가 {len(export['players'])}명입니다. 5:5 경기가 아닐 수 있습니다.")
+    if any(not p["gameName"] for p in export["players"]):
+        print("  [주의] 일부 참가자의 닉네임을 가져오지 못했습니다. 업로드 후 직접 확인해주세요.")
+    return out_path
+
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -236,53 +286,45 @@ def main() -> None:
     champ_names = load_champion_names(lcu)
 
     if args.latest:
-        chosen = customs[0]
+        chosen = [customs[0]]
     else:
+        shown = customs[:15]
         print("\n최근 내전 목록 (현재 로그인한 계정 기준)")
         print("-" * 56)
-        for idx, g in enumerate(customs[:15], start=1):
+        for idx, g in enumerate(shown, start=1):
             me = (g.get("participants") or [{}])[0]
             result = "승" if me.get("stats", {}).get("win") else "패"
             champ = champ_names.get(me.get("championId"), f"#{me.get('championId')}")
             minutes = g.get("gameDuration", 0) // 60
             print(f" [{idx:>2}] {_kst_str(g.get('gameCreation', 0))}  {minutes:>2}분  {result}  {champ}")
         print("-" * 56)
+        print("여러 경기를 한 번에 저장할 수 있습니다.  예) 1-4  /  1,3,5  /  2")
         sel = input("저장할 경기 번호를 입력하세요 (엔터 = 1번, 가장 최근): ").strip() or "1"
-        if not sel.isdigit() or not 1 <= int(sel) <= min(15, len(customs)):
-            sys.exit("[오류] 잘못된 번호입니다.")
-        chosen = customs[int(sel) - 1]
-
-    game_id = chosen.get("gameId")
-    detail = lcu.get(f"/lol-match-history/v1/games/{game_id}")
-    export = build_export(detail)
-
-    if len(export["players"]) != 10:
-        print(f"[주의] 참가자가 {len(export['players'])}명입니다. 5:5 경기가 아닐 수 있습니다.")
-    if any(not p["gameName"] for p in export["players"]):
-        print("[주의] 일부 참가자의 닉네임을 가져오지 못했습니다. 업로드 후 직접 확인해주세요.")
+        try:
+            chosen = [shown[i] for i in parse_selection(sel, len(shown))]
+        except ValueError:
+            sys.exit("[오류] 잘못된 번호입니다. 예) 1-4  /  1,3,5  /  2")
 
     out_dir = Path(args.out) if args.out else _default_out_dir()
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"custom_game_{game_id}.json"
-    out_path.write_text(json.dumps(export, ensure_ascii=False, indent=2), encoding="utf-8")
-    if args.dump_raw:
-        (out_dir / f"custom_game_{game_id}_raw.json").write_text(
-            json.dumps(detail, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
 
-    win_kr = {"blue": "블루팀", "red": "레드팀"}.get(export["winner"], "알 수 없음")
-    print(f"\n저장 완료: {out_path}")
-    print(f"  경기 시각: {export['date']}  |  {export['gameDuration'] // 60}분  |  승리: {win_kr}")
-    for side, side_kr in (("blue", "블루"), ("red", "레드")):
-        names = [
-            f"{p['gameName']}({champ_names.get(p['championId'], p['championId'])})"
-            for p in export["players"] if p["team"] == side
-        ]
-        print(f"  {side_kr}: {', '.join(names)}")
-    print("\n관리자 페이지 > 전적 입력 > '롤 클라이언트 경기 파일로 자동 입력'에 이 파일을 올려주세요.")
+    saved: list[Path] = []
+    for g in chosen:
+        try:
+            saved.append(save_game(lcu, g.get("gameId"), out_dir, champ_names, args.dump_raw))
+        except (urllib.error.URLError, OSError) as e:
+            print(f"\n[오류] 게임 ID {g.get('gameId')} 저장 실패: {e}")
+
+    if not saved:
+        sys.exit("[오류] 저장된 경기가 없습니다.")
+
+    print("\n" + "=" * 56)
+    print(f"총 {len(saved)}경기 저장 완료 ({out_dir})")
+    print("관리자 페이지 > 전적 입력 > '롤 클라이언트 경기 파일로 자동 입력'에")
+    print("저장된 파일들을 한꺼번에 선택(Ctrl+클릭)하거나 끌어다 놓아 올려주세요.")
 
     if sys.platform == "win32" and not args.no_open:
-        subprocess.run(["explorer", f"/select,{out_path}"])
+        subprocess.run(["explorer", f"/select,{saved[-1]}"])
 
 
 if __name__ == "__main__":
